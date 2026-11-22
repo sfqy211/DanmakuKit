@@ -50,6 +50,28 @@ export interface DanmakuMessageActions {
   onCopy?: (text: string) => void | Promise<void>;
 }
 
+export interface DanmakuMessageLabels {
+  contextMenu: string;
+  copyUsername: string;
+  copyContent: string;
+  blockUser: string;
+  openProfile: string;
+  moderator: string;
+  contributionRank: (rank: number) => string;
+  wealthLevel: (level: number) => string;
+}
+
+const defaultLabels: DanmakuMessageLabels = {
+  contextMenu: "弹幕操作",
+  copyUsername: "复制昵称",
+  copyContent: "复制内容",
+  blockUser: "屏蔽此用户",
+  openProfile: "打开主页",
+  moderator: "房",
+  contributionRank: (rank) => `榜${rank}`,
+  wealthLevel: (level) => `荣耀等级 ${level}`,
+};
+
 export interface DanmakuMessageItemProps
   extends DanmakuImageOptions,
     DanmakuMessageActions {
@@ -57,6 +79,7 @@ export interface DanmakuMessageItemProps
   fontSize?: number;
   cachedEmotUrls?: ReadonlySet<string>;
   appearance?: DanmakuMessageAppearance;
+  labels?: Partial<DanmakuMessageLabels>;
   /** 缺省时跟随调用方的 .dark 主题。 */
   theme?: "light" | "dark";
 }
@@ -116,12 +139,14 @@ function ContextMenu({
   onOpenUrl,
   onCopy,
   theme,
+  labels,
 }: {
   item: DanmakuMessage;
   x: number;
   y: number;
   onClose: (restoreFocus?: boolean) => void;
   theme?: "light" | "dark";
+  labels?: Partial<DanmakuMessageLabels>;
 } & DanmakuMessageActions) {
   const menuNodeRef = useRef<HTMLDivElement | null>(null);
 
@@ -260,7 +285,7 @@ function ContextMenu({
       data-interactive=""
       data-theme={theme}
       role="menu"
-      aria-label="弹幕操作"
+      aria-label={labels?.contextMenu ?? defaultLabels.contextMenu}
       ref={menuNodeRef}
       className="danmaku-context-menu"
       style={{ left: x, top: y, visibility: "hidden" }}
@@ -283,7 +308,7 @@ function ContextMenu({
         className="danmaku-context-action"
       >
         <User className="danmaku-context-icon" />
-        <span className="danmaku-context-label">复制昵称</span>
+        <span className="danmaku-context-label">{labels?.copyUsername ?? defaultLabels.copyUsername}</span>
       </button>
       {item.content && (
         <button
@@ -293,7 +318,7 @@ function ContextMenu({
           className="danmaku-context-action"
         >
           <Copy className="danmaku-context-icon" />
-          <span className="danmaku-context-label">复制内容</span>
+          <span className="danmaku-context-label">{labels?.copyContent ?? defaultLabels.copyContent}</span>
         </button>
       )}
       {item.uid !== undefined && item.uid > 0 && (
@@ -306,7 +331,7 @@ function ContextMenu({
               className="danmaku-context-action"
             >
               <ShieldBan className="danmaku-context-icon" />
-              <span className="danmaku-context-label">屏蔽此用户</span>
+              <span className="danmaku-context-label">{labels?.blockUser ?? defaultLabels.blockUser}</span>
             </button>
           )}
           <button
@@ -316,7 +341,7 @@ function ContextMenu({
             className="danmaku-context-action"
           >
             <ExternalLink className="danmaku-context-icon" />
-            <span className="danmaku-context-label">打开主页</span>
+            <span className="danmaku-context-label">{labels?.openProfile ?? defaultLabels.openProfile}</span>
           </button>
         </>
       )}
@@ -347,6 +372,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
   onCopy,
   appearance = {},
   theme,
+  labels,
   imageComponent: Image = DanmakuImage,
   resolveImageUrl,
 }: DanmakuMessageItemProps) {
@@ -495,7 +521,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
               padding: `0 ${Math.round(4 * scale)}px`,
             }}
           >
-            榜{item.contributionRank}
+            {(labels?.contributionRank ?? defaultLabels.contributionRank)(item.contributionRank)}
           </span>
         ) : null}
         {item.isAdmin && !hideAdminBadge ? (
@@ -503,7 +529,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
             className="danmaku-admin-badge"
             style={{ fontSize: Math.round(10 * scale), lineHeight: 1 }}
           >
-            房
+            {labels?.moderator ?? defaultLabels.moderator}
           </span>
         ) : null}
         {item.wealthLevel && showMedal && !hideGloryLevel ? (
@@ -512,7 +538,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
               resolveImageUrl?.(`wealth-level://${item.wealthLevel}`) ??
               `wealth-level://${item.wealthLevel}`
             }
-            alt={`荣耀等级 ${item.wealthLevel}`}
+            alt={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
             persistent
             className="danmaku-wealth-image"
             style={{ height: Math.round(18 * scale) }}
@@ -627,6 +653,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
             onBlockUser={onBlockUser}
             onOpenUrl={onOpenUrl}
             onCopy={onCopy}
+            labels={labels}
             theme={theme}
           />,
           document.body,

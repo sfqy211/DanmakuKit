@@ -27,6 +27,24 @@ function captureImages() {
   return { images, Image };
 }
 
+test("optional message labels localize badges without changing the message content", () => {
+  const item = { ...BASE_MESSAGE, isAdmin: true, wealthLevel: 7, contributionRank: 2 };
+  const fallback = renderMessage(item);
+  assert.match(fallback, /荣耀等级 7/);
+  assert.match(fallback, />房</);
+  const translated = renderMessage(item, {
+    labels: {
+      wealthLevel: (level) => `Glory level ${level}`,
+      moderator: "Mod",
+      contributionRank: (rank) => `#${rank}`,
+    },
+  });
+  assert.match(translated, /Glory level 7/);
+  assert.match(translated, />Mod</);
+  assert.match(translated, />#2</);
+  assert.match(translated, /普通弹幕正文/);
+});
+
 test("medal settings preserve independent wealth, fan, admin, rank and username gates", () => {
   const item = {
     ...BASE_MESSAGE,
