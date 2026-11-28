@@ -1,7 +1,7 @@
-use danmaku_core::protocol::{
+use danmaku_kit::protocol::{
     decode_packets, make_packet, parse_danmaku_events, ParsedPacket, OP_SEND_MSG,
 };
-use danmaku_core::{DanmakuEvent, LiveStreamInfo, Medal, RoomKeyframeInfo};
+use danmaku_kit::{DanmakuEvent, LiveStreamInfo, Medal, RoomKeyframeInfo};
 use serde_json::json;
 
 #[test]
@@ -142,8 +142,11 @@ fn public_live_parsers_expose_stream_and_keyframe_contracts() {
         }
     });
     let stream: LiveStreamInfo =
-        danmaku_core::live::parse_room_play_info(&play_info).expect("play info");
-    assert_eq!(stream.stream_url, "https://cdn.example.com/live.flv?expires=1&sign=abc");
+        danmaku_kit::live::parse_room_play_info(&play_info).expect("play info");
+    assert_eq!(
+        stream.stream_url,
+        "https://cdn.example.com/live.flv?expires=1&sign=abc"
+    );
     assert_eq!(stream.current_qn, 150);
 
     let room_info = json!({
@@ -156,11 +159,11 @@ fn public_live_parsers_expose_stream_and_keyframe_contracts() {
         }
     });
     let keyframe: RoomKeyframeInfo =
-        danmaku_core::live::parse_room_keyframe(&room_info).expect("keyframe");
+        danmaku_kit::live::parse_room_keyframe(&room_info).expect("keyframe");
     assert_eq!(keyframe.room_id, 42);
     assert!(keyframe.is_live);
     assert_eq!(
-        danmaku_core::live::keyframe_captured_at(keyframe.keyframe_url.as_deref().unwrap()),
+        danmaku_kit::live::keyframe_captured_at(keyframe.keyframe_url.as_deref().unwrap()),
         Some(1_795_904_100)
     );
 }

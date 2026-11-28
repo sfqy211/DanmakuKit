@@ -1,19 +1,26 @@
-# DeskRadio-Core
+# DanmakuKit
 
-供 DeskRadio（工位电台，原 BiliDanmu）桌面应用与弹幕网站共同使用的公共仓库，包含两个独立包。npm 包 `@danmaku-core/ui` 与 Rust crate `danmaku-core` 保留技术名称。
+DanmakuKit 是 LiveLoom 生态的共享内核，供单机弹幕软件 DeskRadio、网页平台 LiveLoom、志愿者录制软件 LiveLoom Recorder 与 LiveLoom Docs 共同使用，包含两个独立包。
+
+| 消费方 | 用途 |
+| --- | --- |
+| DeskRadio | 桌面弹幕、直播音频与视频字幕 |
+| LiveLoom | 网页前后端、云端录制、检索与分析 |
+| LiveLoom Recorder | 跨平台录制节点，可选本地转写 |
+| LiveLoom Docs | 协议、事件模型、Rust/React API 文档 |
 
 | 包 | 路径 | 职责 |
 | --- | --- | --- |
-| `danmaku-core` | `crates/danmaku-core` | 平台无关的弹幕事件模型、Bilibili 协议解析、直播流/关键帧解析 |
-| `@danmaku-core/ui` | `packages/ui` | React 弹幕条目、表情正文、粉丝牌、金额与配色规则、浏览器画面抓帧 |
+| `danmaku-kit` | `crates/danmaku-kit` | 平台无关的弹幕事件模型、Bilibili 协议解析、直播流/关键帧解析 |
+| `@danmaku-kit/ui` | `packages/ui` | React 弹幕条目、表情正文、粉丝牌、金额与配色规则、浏览器画面抓帧 |
 
-Rust 包已从 DeskRadio（原 BiliDanmu）抽取事件模型、Bilibili 二进制协议与命令解析，客户端通过固定 Git 修订接入。React 包已抽取弹幕展示组件、显示规则、独立样式与直播画面抓帧工具，客户端通过同级目录的本地包接入。
+Rust 包已从 DeskRadio（原 BiliDanmu）抽取事件模型、Bilibili 二进制协议与命令解析，DeskRadio 通过固定 Git 修订接入，LiveLoom 与 LiveLoom Recorder 使用同一份实现。React 包已抽取弹幕展示组件、显示规则、独立样式与直播画面抓帧工具，调用方通过同级目录的本地包接入。
 
 ## 目录
 
 ```text
-DeskRadio-Core/
-├── crates/danmaku-core/
+DanmakuKit/
+├── crates/danmaku-kit/
 │   ├── Cargo.toml
 │   ├── src/
 │   │   ├── lib.rs
@@ -60,14 +67,14 @@ cargo test --workspace --locked
 前端构建输出位于 `packages/ui/dist/`，包含 JS、类型声明、独立 CSS 与许可文本。包使用 ESM，React 19 与 React DOM 19 作为 peer dependency，由调用方提供。`npm test` 使用 Node 内置测试运行器验证金额、配色、表情、图片适配和条目显示契约。Rust 构建输出位于根目录 `target/`。
 
 ```sh
-npm pack --workspace @danmaku-core/ui --dry-run
+npm pack --workspace @danmaku-kit/ui --dry-run
 ```
 
 该命令会先构建前端包，再检查包内容。移除 `--dry-run` 可生成供其他项目安装的 `.tgz` 文件。
 
 ## 应用引用
 
-桌面应用在 `DeskRadio/src-tauri/Cargo.toml` 中使用本仓库的固定 Git 修订，具体提交以客户端配置及 `Cargo.lock` 为准。Cargo 会获取该修订中的 `danmaku-core` 包。其他 Rust 应用也可通过 Git dependency 的 `git` 与 `rev` 引用本仓库。
+桌面应用在 `DeskRadio/src-tauri/Cargo.toml` 中使用本仓库的固定 Git 修订，具体提交以客户端配置及 `Cargo.lock` 为准。Cargo 会获取该修订中的 `danmaku-kit` 包。LiveLoom 服务端与 LiveLoom Recorder 也通过同一 crate 接入；其他 Rust 应用可使用 Git dependency 的 `git` 与 `rev`。
 
 本地联调时将两个仓库放在同级目录。从客户端的 `src-tauri/` 运行以下 PowerShell 命令，让 Cargo 使用本地公共源码，并将联调锁文件保存在被忽略的构建目录中。该锁文件配置需要 Cargo 1.97 及以上版本。
 
@@ -75,7 +82,7 @@ npm pack --workspace @danmaku-core/ui --dry-run
 New-Item -ItemType Directory -Force 'target/local-core' | Out-Null
 Copy-Item -LiteralPath 'Cargo.lock' -Destination 'target/local-core/Cargo.lock'
 cargo check `
-  --config "patch.'https://github.com/sfqy211/DeskRadio-Core.git'.danmaku-core.path='../../DeskRadio-Core/crates/danmaku-core'" `
+  --config "patch.'https://github.com/sfqy211/DanmakuKit.git'.danmaku-kit.path='../../DanmakuKit/crates/danmaku-kit'" `
   --config "resolver.lockfile-path='target/local-core/Cargo.lock'"
 ```
 
@@ -83,7 +90,7 @@ cargo check `
 
 ### Rust API
 
-- `danmaku_core::{DanmakuEvent, Medal}` 及 `danmaku_core::message` 提供共享事件类型，保留客户端现有 Serde 字段、事件名称与金额语义，消息时间统一为 Unix 秒。
+- `danmaku_kit::{DanmakuEvent, Medal}` 及 `danmaku_kit::message` 提供共享事件类型，保留客户端现有 Serde 字段、事件名称与金额语义，消息时间统一为 Unix 秒。
 - `protocol::{PacketHeader, ParsedPacket}`、`HEADER_SIZE` 和 `OP_*` 常量提供 Bilibili 包头与解包结果。
 - `protocol::{auth_packet, heartbeat_packet, make_packet, decode_packets}` 负责二进制封包、解包及 Brotli/Zlib 压缩载荷。
 - `protocol::{parse_danmaku_command, parse_danmaku_events}` 负责命令转事件。调用 `parse_danmaku_events` 可保留 `SEND_GIFT_V2` 一条消息产生多件礼物的结果。
@@ -98,14 +105,14 @@ cargo check `
 先从本公共仓库检出调用方固定的源码修订，完成 `npm ci` 和 `npm run build`，再在 React 应用目录安装前端包。
 
 ```sh
-npm install ../DeskRadio-Core/packages/ui
+npm install ../DanmakuKit/packages/ui
 ```
 
 本地目录依赖使用链接，共同开发时在公共仓库重新构建即可更新产物。包也可通过 `npm pack` 生成的 `.tgz` 安装，后续再配置包发布。
 
 ```ts
-import "@danmaku-core/ui";
-import "@danmaku-core/ui/styles.css";
+import "@danmaku-kit/ui";
+import "@danmaku-kit/ui/styles.css";
 ```
 
 公共 API 包括以下组件和规则。
@@ -117,23 +124,23 @@ import "@danmaku-core/ui/styles.css";
 - `formatMessagePrice`、`resolveMessageAccent`、`normalizePriceColors`、`DEFAULT_PRICE_COLORS` 和 `PRICE_TIERS` 保留 SC 人民币、礼物/舰长金瓜子单价乘数量以及旧配色补全规则。
 - `formatTimestamp`、`formatDateTime` 和 `parseBubbleColor` 保留本地时间格式与 Android AARRGGBB 到 CSS 颜色的转换。
 
-金额规则可从 `@danmaku-core/ui/price-chip` 单独导入，时间与气泡规则可从 `@danmaku-core/ui/display` 导入，类型可从 `@danmaku-core/ui/types` 导入。
+金额规则可从 `@danmaku-kit/ui/price-chip` 单独导入，时间与气泡规则可从 `@danmaku-kit/ui/display` 导入，类型可从 `@danmaku-kit/ui/types` 导入。
 
 `DanmakuMessageItem` 通过 `appearance` 接收显示配置，字段沿用客户端的 `showMedal`、各项 `hide*`、`emoticonStyle`、`plainPriceMessages` 和 `priceColors`。图片能力通过 `imageComponent` 与 `resolveImageUrl` 注入，`persistent` 仍按原始 URL 的缓存集合判断。默认图片实现使用浏览器 `<img>`。荣耀等级图标沿用 `wealth-level://<level>` 标识，宿主通过图片组件或 URL 解析回调映射到自己的资源。
 
 `onMention`、`onBlockUser`、`onOpenUrl` 和 `onCopy` 将操作交给调用方。屏蔽菜单项在提供 `onBlockUser` 时显示。默认打开链接与复制使用浏览器能力，右键菜单支持键盘打开、方向键导航和 Escape 关闭。
 
-样式通过 `@danmaku-core/ui/styles.css` 显式导入，所有选择器限定在组件类名内。主题默认跟随 `.dark`，也可为条目传入 `theme="light"` 或 `theme="dark"`。调用方可在文档根层设置成对的 `--danmaku-text-light/dark`、`--danmaku-muted-light/dark`、`--danmaku-menu-bg-light/dark` 等变量。隐藏用户等级颜色时，用户名使用宿主 `--ink`，缺省时回退主题正文色。`--sc-accent` 与 `--bubble-*` 继续承接逐条配色。字体由容器继承，`fontSize` 控制文字与标记缩放。
+样式通过 `@danmaku-kit/ui/styles.css` 显式导入，所有选择器限定在组件类名内。主题默认跟随 `.dark`，也可为条目传入 `theme="light"` 或 `theme="dark"`。调用方可在文档根层设置成对的 `--danmaku-text-light/dark`、`--danmaku-muted-light/dark`、`--danmaku-menu-bg-light/dark` 等变量。隐藏用户等级颜色时，用户名使用宿主 `--ink`，缺省时回退主题正文色。`--sc-accent` 与 `--bubble-*` 继续承接逐条配色。字体由容器继承，`fontSize` 控制文字与标记缩放。
 
-客户端注入原有 `ProxiedImage`、Tauri opener 和屏蔽持久化回调，设置对象与数据库字段保持现有契约。Vite 对 `react` 和 `react-dom` 配置去重，以支持本地链接包。
+DeskRadio 注入原有 `ProxiedImage`、Tauri opener 和屏蔽持久化回调，设置对象与数据库字段保持现有契约。Vite 对 `react` 和 `react-dom` 配置去重，以支持本地链接包。
 
-客户端前端依赖为 `file:../DeskRadio-Core/packages/ui`，typecheck、renderer build 和 renderer dev 入口会先构建共享包。本地和云端都使用同级目录布局，公共源码修订与客户端 Rust 依赖的固定修订保持一致。构建时先安装并构建公共仓库，再安装客户端依赖。文档首页通过客户端价格模块读取默认值，独立构建文档时也需要先准备共享包与客户端依赖，再在 `docs/` 安装依赖并构建。CI 检出两个仓库时，将调用方与 `DeskRadio-Core` 放在 workspace 内的相邻子目录，即可使用同一套相对路径。
+DeskRadio 前端依赖为 `file:../DanmakuKit/packages/ui`，typecheck、renderer build 和 renderer dev 入口会先构建共享包。本地和云端都使用同级目录布局，公共源码修订与客户端 Rust 依赖的固定修订保持一致。LiveLoom 与 LiveLoom Recorder 复用同一 React 包，文档站独立构建。
 
 ## 后续抽取
 
-Rust 侧后续继续核对网站场次文件契约，处理事件名称、时间戳单位、金额语义与历史文件兼容，再抽取文件解析及通用规则。Tauri 事件、窗口、凭据、网络连接管理和数据库服务由应用层承接。
+LiveLoom 的录制与摄入契约是下一阶段的主要依据：事件标识、时间单位、金额语义与场次文件格式先在网站侧定稿，再回到本仓库补充可复用的解析与客户端能力。Tauri 事件、窗口、凭据、网络连接管理和数据库服务仍由各应用层承接。
 
-React 侧后续可继续抽取其他可复用展示模块。应用状态、路由、图片代理与桌面能力由调用方接入，公共样式按组件范围组织。
+React 侧后续可继续抽取其他两个消费方都需要的展示模块。应用状态、路由、图片代理与桌面能力由调用方接入，公共样式按组件范围组织。
 
 ## 许可与来源
 

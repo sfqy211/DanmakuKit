@@ -93,7 +93,10 @@ pub fn parse_room_play_info(response: &Value) -> Result<LiveStreamInfo, String> 
         .and_then(|codecs| codecs.first())
         .ok_or_else(|| "v2 API 响应中缺少流信息".to_string())?;
 
-    let current_qn = codec.get("current_qn").and_then(value_as_u64).unwrap_or(150);
+    let current_qn = codec
+        .get("current_qn")
+        .and_then(value_as_u64)
+        .unwrap_or(150);
     let accept_qn = codec
         .get("accept_qn")
         .and_then(Value::as_array)
@@ -148,11 +151,7 @@ pub fn parse_room_keyframe(response: &Value) -> Result<RoomKeyframeInfo, String>
         .get("room_id")
         .and_then(value_as_u64)
         .ok_or_else(|| "直播间信息缺少 room_id".to_string())?;
-    let is_live = data
-        .get("live_status")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        == 1;
+    let is_live = data.get("live_status").and_then(Value::as_u64).unwrap_or(0) == 1;
     let keyframe_url = data
         .get("keyframe")
         .and_then(Value::as_str)
@@ -321,7 +320,10 @@ mod tests {
             info.stream_url,
             "https://d1--cn-gotcha04.bilivideo.com/live-bvc/634437/live_bd4fbx.flv?expires=1795907938&qn=10000&sign=abc"
         );
-        assert_eq!(info.url_info[0].host, "https://d1--cn-gotcha04.bilivideo.com");
+        assert_eq!(
+            info.url_info[0].host,
+            "https://d1--cn-gotcha04.bilivideo.com"
+        );
     }
 
     #[test]

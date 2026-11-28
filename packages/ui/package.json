@@ -1,5 +1,5 @@
 {
-  "name": "@danmaku-core/ui",
+  "name": "@danmaku-kit/ui",
   "version": "0.1.0",
   "description": "平台无关的 React 弹幕展示组件与显示规则",
   "license": "SEE LICENSE IN dist/LICENSE",
