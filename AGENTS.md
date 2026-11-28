@@ -1,5 +1,6 @@
 # AGENTS.md
 
+- 仓库名与本地目录为 `DeskRadio-Core`；npm 包 `@danmaku-core/ui` 与 Rust crate `danmaku-core` 保留技术名称。
 - Rust workspace 位于根目录，库包为 `crates/danmaku-core`。
 - npm workspace 位于根目录，React 包为 `packages/ui`。
 - 安装依赖使用 `npm ci`。

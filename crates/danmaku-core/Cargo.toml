@@ -3,7 +3,7 @@ name = "danmaku-core"
 version = "0.1.0"
 edition = "2021"
 description = "可供桌面与服务端复用的弹幕事件模型与 Bilibili 协议解析"
-repository = "https://github.com/sfqy211/danmaku-core"
+repository = "https://github.com/sfqy211/DeskRadio-Core"
 license-file = "../../LICENSE"
 
 [dependencies]

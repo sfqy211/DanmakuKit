@@ -1,18 +1,18 @@
-# danmaku-core
+# DeskRadio-Core
 
-供 BiliDanmu 桌面应用与弹幕网站共同使用的公共仓库，包含两个独立包。
+供 DeskRadio（工位电台，原 BiliDanmu）桌面应用与弹幕网站共同使用的公共仓库，包含两个独立包。npm 包 `@danmaku-core/ui` 与 Rust crate `danmaku-core` 保留技术名称。
 
 | 包 | 路径 | 职责 |
 | --- | --- | --- |
 | `danmaku-core` | `crates/danmaku-core` | 平台无关的弹幕事件模型与 Bilibili 协议解析 |
 | `@danmaku-core/ui` | `packages/ui` | React 弹幕条目、表情正文、粉丝牌、金额与配色规则 |
 
-Rust 包已从 BiliDanmu 抽取事件模型、Bilibili 二进制协议与命令解析，客户端通过固定 Git 修订接入。React 包已抽取弹幕展示组件、显示规则与独立样式，客户端通过同级目录的本地包接入。
+Rust 包已从 DeskRadio（原 BiliDanmu）抽取事件模型、Bilibili 二进制协议与命令解析，客户端通过固定 Git 修订接入。React 包已抽取弹幕展示组件、显示规则与独立样式，客户端通过同级目录的本地包接入。
 
 ## 目录
 
 ```text
-danmaku-core/
+DeskRadio-Core/
 ├── crates/danmaku-core/
 │   ├── Cargo.toml
 │   ├── src/
@@ -65,7 +65,7 @@ npm pack --workspace @danmaku-core/ui --dry-run
 
 ## 应用引用
 
-桌面应用在 `bilidanmu/src-tauri/Cargo.toml` 中使用本仓库的固定 Git 修订，具体提交以客户端配置及 `Cargo.lock` 为准。Cargo 会获取该修订中的 `danmaku-core` 包。其他 Rust 应用也可通过 Git dependency 的 `git` 与 `rev` 引用本仓库。
+桌面应用在 `DeskRadio/src-tauri/Cargo.toml` 中使用本仓库的固定 Git 修订，具体提交以客户端配置及 `Cargo.lock` 为准。Cargo 会获取该修订中的 `danmaku-core` 包。其他 Rust 应用也可通过 Git dependency 的 `git` 与 `rev` 引用本仓库。
 
 本地联调时将两个仓库放在同级目录。从客户端的 `src-tauri/` 运行以下 PowerShell 命令，让 Cargo 使用本地公共源码，并将联调锁文件保存在被忽略的构建目录中。该锁文件配置需要 Cargo 1.97 及以上版本。
 
@@ -73,7 +73,7 @@ npm pack --workspace @danmaku-core/ui --dry-run
 New-Item -ItemType Directory -Force 'target/local-core' | Out-Null
 Copy-Item -LiteralPath 'Cargo.lock' -Destination 'target/local-core/Cargo.lock'
 cargo check `
-  --config "patch.'https://github.com/sfqy211/danmaku-core.git'.danmaku-core.path='../../danmaku-core/crates/danmaku-core'" `
+  --config "patch.'https://github.com/sfqy211/DeskRadio-Core.git'.danmaku-core.path='../../DeskRadio-Core/crates/danmaku-core'" `
   --config "resolver.lockfile-path='target/local-core/Cargo.lock'"
 ```
 
@@ -96,7 +96,7 @@ cargo check `
 先从本公共仓库检出调用方固定的源码修订，完成 `npm ci` 和 `npm run build`，再在 React 应用目录安装前端包。
 
 ```sh
-npm install D:/AHEU/code/danmaku-core/packages/ui
+npm install ../DeskRadio-Core/packages/ui
 ```
 
 本地目录依赖使用链接，共同开发时在公共仓库重新构建即可更新产物。包也可通过 `npm pack` 生成的 `.tgz` 安装，后续再配置包发布。
@@ -125,7 +125,7 @@ import "@danmaku-core/ui/styles.css";
 
 客户端注入原有 `ProxiedImage`、Tauri opener 和屏蔽持久化回调，设置对象与数据库字段保持现有契约。Vite 对 `react` 和 `react-dom` 配置去重，以支持本地链接包。
 
-客户端前端依赖为 `file:../danmaku-core/packages/ui`，typecheck、renderer build 和 renderer dev 入口会先构建共享包。本地和云端都使用同级目录布局，公共源码修订与客户端 Rust 依赖的固定修订保持一致。构建时先安装并构建公共仓库，再安装客户端依赖。文档首页通过客户端价格模块读取默认值，独立构建文档时也需要先准备共享包与客户端依赖，再在 `docs/` 安装依赖并构建。CI 检出两个仓库时，将调用方与 `danmaku-core` 放在 workspace 内的相邻子目录，即可使用同一套相对路径。
+客户端前端依赖为 `file:../DeskRadio-Core/packages/ui`，typecheck、renderer build 和 renderer dev 入口会先构建共享包。本地和云端都使用同级目录布局，公共源码修订与客户端 Rust 依赖的固定修订保持一致。构建时先安装并构建公共仓库，再安装客户端依赖。文档首页通过客户端价格模块读取默认值，独立构建文档时也需要先准备共享包与客户端依赖，再在 `docs/` 安装依赖并构建。CI 检出两个仓库时，将调用方与 `DeskRadio-Core` 放在 workspace 内的相邻子目录，即可使用同一套相对路径。
 
 ## 后续抽取
 
@@ -135,4 +135,4 @@ React 侧后续可继续抽取其他可复用展示模块。应用状态、路�
 
 ## 许可与来源
 
-本仓库保留 BiliDanmu 的 AGPLv3 许可、上游 MIT 与 CC BY-NC 4.0 来源及原有声明，完整文本见 `LICENSE`、`LICENSES/` 和 `THIRD_PARTY_NOTICES.md`。
+本仓库保留 DeskRadio（原 BiliDanmu）的 AGPLv3 许可、上游 MIT 与 CC BY-NC 4.0 来源及原有声明，完整文本见 `LICENSE`、`LICENSES/` 和 `THIRD_PARTY_NOTICES.md`。
