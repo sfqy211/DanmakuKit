@@ -1,7 +1,7 @@
 use danmaku_core::protocol::{
     decode_packets, make_packet, parse_danmaku_events, ParsedPacket, OP_SEND_MSG,
 };
-use danmaku_core::{DanmakuEvent, Medal};
+use danmaku_core::{DanmakuEvent, LiveStreamInfo, Medal, RoomKeyframeInfo};
 use serde_json::json;
 
 #[test]
@@ -115,4 +115,52 @@ fn populated_optional_fields_round_trip_through_the_public_model() {
         Some("#1453BAFF,#3353BAFF,#3353BAFF")
     );
     assert_eq!(serde_json::to_value(event).unwrap(), payload);
+}
+
+#[test]
+fn public_live_parsers_expose_stream_and_keyframe_contracts() {
+    let play_info = json!({
+        "code": 0,
+        "data": {
+            "playurl_info": {
+                "playurl": {
+                    "stream": [{
+                        "format": [{
+                            "codec": [{
+                                "current_qn": 150,
+                                "accept_qn": [150, 100],
+                                "base_url": "/live.flv?",
+                                "url_info": [{
+                                    "host": "https://cdn.example.com",
+                                    "extra": "expires=1&sign=abc"
+                                }]
+                            }]
+                        }]
+                    }]
+                }
+            }
+        }
+    });
+    let stream: LiveStreamInfo =
+        danmaku_core::live::parse_room_play_info(&play_info).expect("play info");
+    assert_eq!(stream.stream_url, "https://cdn.example.com/live.flv?expires=1&sign=abc");
+    assert_eq!(stream.current_qn, 150);
+
+    let room_info = json!({
+        "code": 0,
+        "data": {
+            "room_id": 42,
+            "title": "测试直播间",
+            "live_status": 1,
+            "keyframe": "https://i0.hdslb.com/bfs/live-key-frame/keyframe112906150042abc.jpg"
+        }
+    });
+    let keyframe: RoomKeyframeInfo =
+        danmaku_core::live::parse_room_keyframe(&room_info).expect("keyframe");
+    assert_eq!(keyframe.room_id, 42);
+    assert!(keyframe.is_live);
+    assert_eq!(
+        danmaku_core::live::keyframe_captured_at(keyframe.keyframe_url.as_deref().unwrap()),
+        Some(1_795_904_100)
+    );
 }

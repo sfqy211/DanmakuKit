@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./image.js";
+export * from "./live-frame.js";
 export * from "./display.js";
 export * from "./price-chip.js";
 export * from "./InlineEmotText.js";

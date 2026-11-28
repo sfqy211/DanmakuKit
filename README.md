@@ -4,10 +4,10 @@
 
 | 包 | 路径 | 职责 |
 | --- | --- | --- |
-| `danmaku-core` | `crates/danmaku-core` | 平台无关的弹幕事件模型与 Bilibili 协议解析 |
-| `@danmaku-core/ui` | `packages/ui` | React 弹幕条目、表情正文、粉丝牌、金额与配色规则 |
+| `danmaku-core` | `crates/danmaku-core` | 平台无关的弹幕事件模型、Bilibili 协议解析、直播流/关键帧解析 |
+| `@danmaku-core/ui` | `packages/ui` | React 弹幕条目、表情正文、粉丝牌、金额与配色规则、浏览器画面抓帧 |
 
-Rust 包已从 DeskRadio（原 BiliDanmu）抽取事件模型、Bilibili 二进制协议与命令解析，客户端通过固定 Git 修订接入。React 包已抽取弹幕展示组件、显示规则与独立样式，客户端通过同级目录的本地包接入。
+Rust 包已从 DeskRadio（原 BiliDanmu）抽取事件模型、Bilibili 二进制协议与命令解析，客户端通过固定 Git 修订接入。React 包已抽取弹幕展示组件、显示规则、独立样式与直播画面抓帧工具，客户端通过同级目录的本地包接入。
 
 ## 目录
 
@@ -17,6 +17,7 @@ DeskRadio-Core/
 │   ├── Cargo.toml
 │   ├── src/
 │   │   ├── lib.rs
+│   │   ├── live.rs
 │   │   ├── message.rs
 │   │   ├── protocol.rs
 │   │   └── pb.rs
@@ -34,6 +35,7 @@ DeskRadio-Core/
 │       ├── price-chip.ts
 │       ├── display.ts
 │       ├── image.tsx
+│       ├── live-frame.ts
 │       └── styles.css
 ├── Cargo.toml
 ├── Cargo.lock
