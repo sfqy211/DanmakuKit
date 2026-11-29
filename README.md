@@ -1,13 +1,12 @@
 # DanmakuKit
 
-DanmakuKit 是 LiveLoom 生态的共享内核，供单机弹幕软件 DeskRadio、网页平台 LiveLoom、志愿者录制软件 LiveLoom Recorder 与 LiveLoom Docs 共同使用，包含两个独立包。
+DanmakuKit 是 LiveLoom 生态的共享内核，供主产品 LiveLoom Web、客户端产品 DeskRadio 与未来的 LiveLoom Recorder 共同使用，包含两个独立包。
 
 | 消费方 | 用途 |
 | --- | --- |
+| LiveLoom Web | 网页前后端、云端录制、检索与分析 |
 | DeskRadio | 桌面弹幕、直播音频与视频字幕 |
-| LiveLoom | 网页前后端、云端录制、检索与分析 |
 | LiveLoom Recorder | 跨平台录制节点，可选本地转写 |
-| LiveLoom Docs | 协议、事件模型、Rust/React API 文档 |
 
 | 包 | 路径 | 职责 |
 | --- | --- | --- |
