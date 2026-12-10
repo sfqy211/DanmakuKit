@@ -1,4 +1,4 @@
-use crate::message::{DanmakuEvent, Medal};
+use crate::message::{DanmakuEvent, EventExtra, Medal};
 use brotli::Decompressor;
 use flate2::read::ZlibDecoder;
 use serde_json::Value;
@@ -148,6 +148,10 @@ pub fn parse_danmaku_command(command: &Value, room_id: u64) -> Option<DanmakuEve
         return parse_super_chat(command, room_id);
     }
 
+    if cmd == "SUPER_CHAT_MESSAGE_DELETE" {
+        return crate::events::parse_super_chat_delete(command, room_id);
+    }
+
     if cmd == "GUARD_BUY" {
         return parse_guard_buy(command, room_id);
     }
@@ -169,7 +173,58 @@ pub fn parse_danmaku_command(command: &Value, room_id: u64) -> Option<DanmakuEve
         return parse_like_info_v3_click(command, room_id);
     }
 
-    None
+    // ---- 以下为对齐 LAPLACE Chat SDK 补齐的命令 ----
+    match cmd {
+        "LIKE_INFO_V3_UPDATE" => crate::events::parse_likes_update(command, room_id),
+        "ONLINE_RANK_COUNT" => crate::events::parse_online_update(command, room_id),
+        "ONLINE_RANK_V2" => crate::events::parse_online_rank_update(command, room_id),
+        "ONLINE_RANK_V3" => crate::events::parse_online_rank_update_v3(command, room_id),
+        "WATCHED_CHANGE" => crate::events::parse_watched_update(command, room_id),
+        "ROOM_REAL_TIME_MESSAGE_UPDATE" => crate::events::parse_room_meta_update(command, room_id),
+        "ROOM_CHANGE" => crate::events::parse_room_name_update(command, room_id),
+        "ROOM_SILENT_ON" => crate::events::parse_room_mute_on(command, room_id),
+        "ROOM_SILENT_OFF" => crate::events::parse_room_mute_off(command, room_id),
+        "ROOM_BLOCK_MSG" => crate::events::parse_user_block(command, room_id),
+        "WARNING" => crate::events::parse_live_warning(command, room_id),
+        "CUT_OFF" => crate::events::parse_live_cutoff(command, room_id),
+        "SYSTEM_MSG" => crate::events::parse_system_msg(command, room_id),
+        "COMMON_NOTICE_DANMAKU" => crate::events::parse_notice(command, room_id),
+        "ENTRY_EFFECT" => crate::events::parse_entry_effect(command, room_id),
+        "EFFECT_DANMAKU_MSG" => crate::events::parse_effect_danmaku(command, room_id),
+        "USER_VIRTUAL_MVP" => crate::events::parse_mvp(command, room_id),
+        "room_admin_entrance" => crate::events::parse_mod_assign(command, room_id),
+        "ROOM_ADMIN_REVOKE" => crate::events::parse_mod_revoke(command, room_id),
+        "ROOM_ADMINS" => crate::events::parse_mod_list(command, room_id),
+        "RECALL_DANMU_MSG" => crate::events::parse_recall_danmaku(command, room_id),
+        "ANCHOR_LOT_START" => crate::events::parse_lottery_start(command, room_id),
+        "ANCHOR_LOT_AWARD" => crate::events::parse_lottery_result(command, room_id),
+        "POPULARITY_RED_POCKET_START" | "POPULARITY_RED_POCKET_V2_START" => {
+            crate::events::parse_red_envelope_start(command, room_id)
+        }
+        "POPULARITY_RED_POCKET_WINNER_LIST" | "POPULARITY_RED_POCKET_V2_WINNER_LIST" => {
+            crate::events::parse_red_envelope_result(command, room_id)
+        }
+        // 开放平台事件
+        "LIVE_OPEN_PLATFORM_DM" => crate::events::parse_open_platform_message(command, room_id),
+        "LIVE_OPEN_PLATFORM_SEND_GIFT" => {
+            crate::events::parse_open_platform_gift(command, room_id)
+        }
+        "LIVE_OPEN_PLATFORM_SUPER_CHAT" => {
+            crate::events::parse_open_platform_super_chat(command, room_id)
+        }
+        "LIVE_OPEN_PLATFORM_LIKE" => crate::events::parse_open_platform_like(command, room_id),
+        "LIVE_OPEN_PLATFORM_LIVE_ROOM_ENTER" => {
+            crate::events::parse_open_platform_interaction(command, room_id)
+        }
+        "LIVE_OPEN_PLATFORM_GUARD" => crate::events::parse_open_platform_guard(command, room_id),
+        "LIVE_OPEN_PLATFORM_LIVE_START" => {
+            crate::events::parse_open_platform_live_start(command, room_id)
+        }
+        "LIVE_OPEN_PLATFORM_LIVE_END" => {
+            crate::events::parse_open_platform_live_end(command, room_id)
+        }
+        _ => None,
+    }
 }
 
 /// 开播/下播标记：LIVE 根级携带 live_time（unix 秒）；PREPARING 无 live_time，
@@ -230,10 +285,11 @@ pub fn parse_live_status(
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: EventExtra::default(),
     })
 }
 
-fn system_unix_now() -> u64 {
+pub(crate) fn system_unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
@@ -298,6 +354,12 @@ fn parse_text_danmaku(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
     let dm_type = basic.get(12).and_then(value_as_u64).unwrap_or(0) as u8;
     let is_admin = user_info.get(2).and_then(value_as_u64).unwrap_or(0) == 1;
     let guard_level = info.get(7).and_then(value_as_u64).unwrap_or(0) as u8;
+    // info[4] = [user_level, ?, user_level_border, ?, current_rank, ...]
+    let user_level = info
+        .get(4)
+        .and_then(Value::as_array)
+        .and_then(|level| level.first())
+        .and_then(value_as_u64);
 
     // 气泡聊天皮肤：info[0][10] 是气泡样式 ID（0 = 无气泡），
     // info[0][11] 是三段渐变配色 `#RRGGBBAA,#RRGGBBAA,#RRGGBBAA`（起/止/边框），
@@ -361,6 +423,80 @@ fn parse_text_danmaku(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         .and_then(Value::as_str)
         .map(ToString::to_string);
 
+    // ---- 与 LAPLACE Chat SDK 对齐的补充字段 ----
+    // 用户类型：0 普通 / 1 房管 / 100 主播（主播需调用方传入当前主播 uid 才能判定，
+    // 这里只能给出 0 或 1）
+    let user_type = Some(if is_admin { 1 } else { 0 });
+    // 自动弹幕标识（0 普通 / 2 红包）；与 info[0][12] 的 dm_type 不是同一字段
+    let send_type = basic.get(9).and_then(value_as_u64).map(|value| value as u8);
+    // 举报用弹幕签名
+    let sign = basic
+        .get(9)
+        .and_then(|value| value.get("ct"))
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let id_str = extra
+        .as_ref()
+        .and_then(|e| e.get("id_str"))
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    // 跨房弹幕才输出该字段，普通弹幕不带这个键，避免每条消息多一个 false
+    let is_mirror = (cmd_is_mirror(command)
+        || extra
+            .as_ref()
+            .and_then(|e| e.get("is_mirror"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
+    .then_some(true);
+    let name_color = user_info
+        .get(7)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(ToString::to_string);
+    let guard_leader = user_v2
+        .and_then(|user| user.get("guard_leader"))
+        .and_then(|leader| leader.get("is_guard_leader"))
+        .and_then(Value::as_bool);
+    let bmotes = extra
+        .as_ref()
+        .and_then(|e| e.get("emots"))
+        .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
+        .map(|emots| {
+            let mut mapped = serde_json::Map::new();
+            if let Some(items) = emots.as_object() {
+                for (key, item) in items {
+                    let Some(item) = item.as_object() else {
+                        continue;
+                    };
+                    mapped.insert(
+                        key.clone(),
+                        serde_json::json!({
+                            "url": crate::util::enforce_https(
+                                item.get("url").and_then(Value::as_str)
+                            ),
+                            "width": item.get("width").cloned().unwrap_or(Value::Null),
+                            "height": item.get("height").cloned().unwrap_or(Value::Null),
+                        }),
+                    );
+                }
+            }
+            Value::Object(mapped)
+        });
+    let user_lvl = user_level.map(|level| level as u32);
+
+    let extra_fields = EventExtra {
+        id_str,
+        sign,
+        send_type,
+        user_type,
+        user_lvl,
+        guard_leader,
+        is_mirror,
+        name_color,
+        bmotes,
+        ..EventExtra::default()
+    };
+
     Some(DanmakuEvent {
         id,
         room_id,
@@ -391,7 +527,15 @@ fn parse_text_danmaku(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         reply_username,
         contribution_rank: None,
         bubble_color,
+        extra: extra_fields,
     })
+}
+
+fn cmd_is_mirror(command: &Value) -> bool {
+    command
+        .get("cmd")
+        .and_then(Value::as_str)
+        .is_some_and(|cmd| cmd == "DANMU_MSG_MIRROR")
 }
 
 fn parse_gift_message(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
@@ -449,7 +593,58 @@ fn parse_gift_message(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: parse_gift_extra(data),
     })
+}
+
+/// 礼物的补充字段（票源、接收方、盲盒、图标等）。
+fn parse_gift_extra(data: &Value) -> EventExtra {
+    let unit_price = data.get("price").and_then(value_as_u64).unwrap_or(0);
+    let count = data.get("num").and_then(value_as_u64).unwrap_or(1);
+    EventExtra {
+        coin_type: data
+            .get("coin_type")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        gift_action: data
+            .get("action")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        gift_icon: data
+            .get("gift_info")
+            .and_then(|info| {
+                info.get("webp")
+                    .or_else(|| info.get("gif"))
+                    .or_else(|| info.get("img_basic"))
+            })
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .map(str::to_string),
+        gift_remain: data
+            .get("remain")
+            .and_then(value_as_u64)
+            .map(|value| value as u32),
+        biz_source: data
+            .get("biz_source")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        receiver: data.get("receive_user_info").map(|receiver| {
+            let mut object = receiver.clone();
+            if let Some(map) = object.as_object_mut() {
+                map.insert(
+                    "master".into(),
+                    data.get("send_master").cloned().unwrap_or(Value::Null),
+                );
+            }
+            object
+        }),
+        blind_gift: data.get("blind_gift").cloned(),
+        duration: Some(crate::util::duration_by_price(
+            (unit_price * count) as f64 / 1000.0,
+        )),
+        price_normalized: Some((unit_price * count) as f64 / 1000.0),
+        ..EventExtra::default()
+    }
 }
 
 /// 解析一条命令 → 事件列表。绝大多数命令产出 0 或 1 条事件；
@@ -552,6 +747,7 @@ fn parse_gift_message_v2(command: &Value, room_id: u64) -> Vec<DanmakuEvent> {
                 reply_username: None,
                 contribution_rank: None,
                 bubble_color: None,
+                extra: EventExtra::default(),
             }
         })
         .collect()
@@ -623,6 +819,7 @@ fn parse_interact_word(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: EventExtra::default(),
     })
 }
 
@@ -833,6 +1030,7 @@ fn parse_interact_word_v2(command: &Value, room_id: u64) -> Option<DanmakuEvent>
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: EventExtra::default(),
     })
 }
 
@@ -1008,6 +1206,40 @@ fn parse_super_chat(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: EventExtra {
+            sc_id: data.get("id").and_then(value_as_u64),
+            sc_name: gift
+                .and_then(|value| value.get("gift_name"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .or_else(|| Some("醒目留言".to_string())),
+            sc_amount: gift
+                .and_then(|value| value.get("num"))
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            deleted: Some(false),
+            rate: data
+                .get("rate")
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            token: data.get("token").and_then(Value::as_str).map(str::to_string),
+            trans_mark: data
+                .get("trans_mark")
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            is_audited: data
+                .get("is_send_audit")
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            avatar_frame: user_info
+                .get("face_frame")
+                .and_then(Value::as_str)
+                .filter(|frame| !frame.is_empty())
+                .map(ToString::to_string),
+            price_normalized: price.map(|value| value as f64),
+            duration: data.get("time").and_then(value_as_u64),
+            ..EventExtra::default()
+        },
     })
 }
 
@@ -1052,7 +1284,7 @@ fn parse_guard_buy(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         is_admin: false,
         dm_type: 0,
         price,
-        gift_name: Some(gift_name),
+        gift_name: Some(gift_name.clone()),
         count: Some(count),
         background_color: None,
         background_bottom_color: None,
@@ -1065,6 +1297,32 @@ fn parse_guard_buy(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: EventExtra {
+            toast_type: Some(u32::from(guard_level)),
+            toast_amount: Some(count),
+            toast_amount_unit: data
+                .get("unit")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            toast_name: Some(gift_name.clone()),
+            toast_total_count: data
+                .get("target_guard_count")
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            toast_id: data
+                .get("gift_id")
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            effect_id: data
+                .get("room_effect_id")
+                .and_then(value_as_u64)
+                .map(|value| value as u32),
+            price_normalized: price.map(|value| value as f64 / 1000.0),
+            duration: price.map(|value| {
+                crate::util::duration_by_price(value as f64 / 1000.0)
+            }),
+            ..EventExtra::default()
+        },
     })
 }
 
@@ -1114,10 +1372,15 @@ fn parse_like_info_v3_click(command: &Value, room_id: u64) -> Option<DanmakuEven
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
+        extra: EventExtra {
+            // 点赞点击事件与交互事件共用 action=1 的语义不合适，这里只补头像
+            avatar_frame: None,
+            ..EventExtra::default()
+        },
     })
 }
 
-fn parse_array_medal(value: Option<&Value>) -> Option<Medal> {
+pub(crate) fn parse_array_medal(value: Option<&Value>) -> Option<Medal> {
     let arr = value.and_then(Value::as_array).filter(|a| !a.is_empty())?;
     let name = arr
         .get(1)
@@ -1133,7 +1396,7 @@ fn parse_array_medal(value: Option<&Value>) -> Option<Medal> {
     })
 }
 
-fn parse_object_medal(value: Option<&Value>) -> Option<Medal> {
+pub(crate) fn parse_object_medal(value: Option<&Value>) -> Option<Medal> {
     let value = value?;
     let name = value
         .get("medal_name")
@@ -1186,7 +1449,7 @@ fn decompress_zlib(body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-fn value_as_u64(value: &Value) -> Option<u64> {
+pub(crate) fn value_as_u64(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_i64().and_then(|number| u64::try_from(number).ok()))
@@ -1196,10 +1459,13 @@ fn value_as_u64(value: &Value) -> Option<u64> {
 /// info[0][4] 下发的是毫秒，礼物/SC/舰长/互动下发的是秒，INTERACT_WORD_V2
 /// 还专设了 timestamp_ms 字段。前端一律按秒 ×1000 换算，毫秒值不除
 /// 会让日期跳到几万年之后（右键菜单里显示成 58831 年）。
-fn to_unix_seconds(raw: u64) -> u64 {
-    // 1e11 秒已是公元 5138 年，真实秒级时间戳不可能这么大；
-    // 1e14 秒更夸张，按微秒（如 trigger_time）处理
-    if raw >= 100_000_000_000_000 {
+pub(crate) fn to_unix_seconds(raw: u64) -> u64 {
+    // 真实秒级时间戳（到 2286 年）不会超过 1e10；1e11 以上按毫秒、
+    // 1e14 以上按微秒、1e17 以上按纳秒处理。B 站各命令混用了这几种单位：
+    // DANMU_MSG 用毫秒，INTERACT_WORD / ENTRY_EFFECT 的 trigger_time 用纳秒。
+    if raw >= 100_000_000_000_000_000 {
+        raw / 1_000_000_000
+    } else if raw >= 100_000_000_000_000 {
         raw / 1_000_000
     } else if raw >= 100_000_000_000 {
         raw / 1000

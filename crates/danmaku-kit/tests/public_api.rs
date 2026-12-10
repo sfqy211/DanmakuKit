@@ -51,7 +51,9 @@ fn public_packet_parser_preserves_the_event_json_contract() {
         "emots": null,
         "emoticonOptions": null,
         "replyUid": null,
-        "replyUsername": null
+        "replyUsername": null,
+        // 对齐 LAPLACE Chat SDK 新增：用户类型（0 普通 / 1 房管 / 100 主播）
+        "userType": 1
     });
     assert_eq!(serde_json::to_value(&events[0]).unwrap(), expected);
 
@@ -66,7 +68,8 @@ fn public_packet_parser_preserves_the_event_json_contract() {
         "color": 16_777_215,
         "guardLevel": 0,
         "isAdmin": true,
-        "dmType": 0
+        "dmType": 0,
+        "userType": 1
     });
     let restored: DanmakuEvent = serde_json::from_value(without_optional_fields).unwrap();
     assert_eq!(serde_json::to_value(restored).unwrap(), expected);

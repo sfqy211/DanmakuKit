@@ -25,3 +25,13 @@ BiliDanmu 原 README 的相关声明原样保留如下。
 [bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) · [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 
 `SEND_GIFT_V2` 字段说明还保留了对 sjh8130/bili_danmaku 的原始参考注释。
+
+## LAPLACE Chat SDK
+
+`docs/reference/laplace-event-types.md` 是 <https://chat.laplace.live/event-types/> 的离线存档，`docs/reference/bilibili-internal.d.ts` 取自 `@laplace.live/internal` 1.3.42 的 `namespaces/bilibili.d.ts`。两者版权归 Copyright 2026 LAPLACE Live LLC 所有，均采用 Apache License 2.0；上游随包附带的版权与许可声明保留在 `LICENSES/Laplace-NOTICE.txt`。
+
+这些文件只作为字段字典与契约参考随仓库分发，不参与编译，也不构成对上游实现的复用。`crates/danmaku-kit/src/reference.rs` 与 `data/laplace-events.json` 是本地生成的索引，不含上游代码。
+
+`crates/danmaku-kit/src/events.rs` 与 `src/util.rs` 中的解析逻辑与工具函数按上游 `@laplace.live/chat-sdk` 的 `dist/parsers/` 与 `dist/utils/` 移植（Apache-2.0），字段语义、匿名 uid 哈希与时长分档保持一致；本地实现改写为 Rust，并按本仓库的 `DanmakuEvent` 契约统一时间单位与事件命名。
+
+[LAPLACE Chat SDK](https://www.npmjs.com/package/@laplace.live/chat-sdk) · [event-types](https://chat.laplace.live/event-types/) · [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)

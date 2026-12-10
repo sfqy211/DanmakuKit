@@ -21,13 +21,27 @@ Rust 包已从 DeskRadio（原 BiliDanmu）抽取事件模型、Bilibili 二进�
 DanmakuKit/
 ├── crates/danmaku-kit/
 │   ├── Cargo.toml
+│   ├── data/laplace-events.json
 │   ├── src/
 │   │   ├── lib.rs
 │   │   ├── live.rs
 │   │   ├── message.rs
 │   │   ├── protocol.rs
+│   │   ├── events.rs
+│   │   ├── reference.rs
+│   │   ├── util.rs
 │   │   └── pb.rs
-│   └── tests/public_api.rs
+│   └── tests/
+│       ├── event_dictionary.rs
+│       ├── event_parsers.rs
+│       └── public_api.rs
+├── docs/
+│   ├── calibration.md
+│   └── reference/
+│       ├── README.md
+│       ├── bilibili-internal.d.ts
+│       └── laplace-event-types.md
+├── scripts/build-event-dictionary.mjs
 ├── packages/ui/
 │   ├── package.json
 │   ├── tsconfig.json
@@ -64,6 +78,21 @@ cargo test --workspace --locked
 ```
 
 前端构建输出位于 `packages/ui/dist/`，包含 JS、类型声明、独立 CSS 与许可文本。包使用 ESM，React 19 与 React DOM 19 作为 peer dependency，由调用方提供。`npm test` 使用 Node 内置测试运行器验证金额、配色、表情、图片适配和条目显示契约。Rust 构建输出位于根目录 `target/`。
+
+## 参考字典与契约校准
+
+`docs/reference/` 收录上游 LAPLACE Chat SDK 的事件类型文档与 B 站原始 payload 类型，作为写解析器时的字段字典；`docs/calibration.md` 记录 `DanmakuEvent` 与上游标准化事件的逐字段差异。
+
+上游 39 个事件中 33 个已移植（其余 6 个是不参与解析的内部容器类型），覆盖弹幕、礼物、SC、SC 删除、上舰、点赞、进场、撤回、房管、禁言、在线榜、红包、天选、开播/下播以及开放平台全套事件。
+
+解析器源码里的每个 `event_type` 都必须登记在字典中，`crates/danmaku-kit/tests/event_dictionary.rs` 会在 `cargo test` 时校验这一点，防止新增命令却漏登记覆盖状态。更新字典：
+
+```sh
+npm run dictionary
+```
+
+Rust 侧通过 `danmaku_kit::reference` 只读查询字典，例如 `event_type_of("Gift")`、`events_for_command("SEND_GIFT")`、`unimplemented_events()`。该模块只描述契约，不参与解析。
+
 
 ```sh
 npm pack --workspace @danmaku-kit/ui --dry-run
