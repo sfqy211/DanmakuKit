@@ -57,10 +57,14 @@ fn parse_audio_specific_config(data: &[u8]) -> Option<(u32, u32)> {
 /// - number_of_raw_data_blocks: 2 bits (0 = 1 block)
 fn build_adts_header(aac_frame_len: usize, sample_rate_idx: u8, channels: u8) -> [u8; 7] {
     // Validate frame length fits in u16 (ADTS frame_length field is 13 bits = max 8191) (#13)
-    let total_len = aac_frame_len.checked_add(7)
+    let total_len = aac_frame_len
+        .checked_add(7)
         .and_then(|v| if v <= 8191 { Some(v as u16) } else { None })
         .unwrap_or_else(|| {
-            log::warn!("ADTS frame too large ({} bytes), clamping to 8191", aac_frame_len + 7);
+            log::warn!(
+                "ADTS frame too large ({} bytes), clamping to 8191",
+                aac_frame_len + 7
+            );
             8191
         });
 
@@ -75,11 +79,10 @@ fn build_adts_header(aac_frame_len: usize, sample_rate_idx: u8, channels: u8) ->
     // byte 2: profile(01=AAC-LC) | sf_idx(4) | private(0) | ch[2]
     hdr[2] = (1u8 << 6)                    // profile = AAC-LC
             | ((sample_rate_idx & 0x0F) << 2)
-            | ((channels & 0x07) >> 2);     // channel_config[2]
+            | ((channels & 0x07) >> 2); // channel_config[2]
 
     // byte 3: ch[1:0] | original(0) | home(0) | copyright_id(0) | copyright_start(0) | frame_len[12:11]
-    hdr[3] = ((channels & 0x03) << 6)
-           | (((total_len >> 11) & 0x03) as u8);
+    hdr[3] = ((channels & 0x03) << 6) | (((total_len >> 11) & 0x03) as u8);
 
     // byte 4: frame_len[10:3]
     hdr[4] = ((total_len >> 3) & 0xFF) as u8;
@@ -197,8 +200,8 @@ impl FlvDemuxer {
             // Read tag header
             let tag_type = self.buffer[0];
             let data_size = ((self.buffer[1] as usize) << 16)
-                          | ((self.buffer[2] as usize) << 8)
-                          | (self.buffer[3] as usize);
+                | ((self.buffer[2] as usize) << 8)
+                | (self.buffer[3] as usize);
 
             // Guard against malicious data_size (#3)
             if data_size > MAX_TAG_DATA_SIZE {
@@ -245,7 +248,11 @@ impl FlvDemuxer {
                                     frames.push(aac_data.to_vec());
                                 } else {
                                     let sf_idx = sample_rate_to_index(self.sample_rate);
-                                    let adts_hdr = build_adts_header(aac_data.len(), sf_idx, self.channels as u8);
+                                    let adts_hdr = build_adts_header(
+                                        aac_data.len(),
+                                        sf_idx,
+                                        self.channels as u8,
+                                    );
                                     let mut adts_frame = Vec::with_capacity(7 + aac_data.len());
                                     adts_frame.extend_from_slice(&adts_hdr);
                                     adts_frame.extend_from_slice(aac_data);
@@ -275,7 +282,8 @@ impl FlvDemuxer {
         if self.buffer.len() >= 3
             && self.buffer[0] == 0x46  // 'F'
             && self.buffer[1] == 0x4C  // 'L'
-            && self.buffer[2] == 0x56  // 'V'
+            && self.buffer[2] == 0x56
+        // 'V'
         {
             // Skip FLV header (9 bytes) + first PreviousTagSize (4 bytes) = 13 bytes
             if self.buffer.len() >= 13 {
@@ -294,8 +302,8 @@ impl FlvDemuxer {
             }
 
             let data_size = ((self.buffer[i + 1] as usize) << 16)
-                          | ((self.buffer[i + 2] as usize) << 8)
-                          | (self.buffer[i + 3] as usize);
+                | ((self.buffer[i + 2] as usize) << 8)
+                | (self.buffer[i + 3] as usize);
 
             // Audio data must be at least 2 bytes and at most a reasonable size
             if data_size < 2 || data_size > 65536 {
@@ -318,9 +326,9 @@ impl FlvDemuxer {
             let expected_prev = 11 + data_size;
             let prev_tag_off = i + 11 + data_size;
             let prev_tag_size = ((self.buffer[prev_tag_off] as usize) << 24)
-                              | ((self.buffer[prev_tag_off + 1] as usize) << 16)
-                              | ((self.buffer[prev_tag_off + 2] as usize) << 8)
-                              | (self.buffer[prev_tag_off + 3] as usize);
+                | ((self.buffer[prev_tag_off + 1] as usize) << 16)
+                | ((self.buffer[prev_tag_off + 2] as usize) << 8)
+                | (self.buffer[prev_tag_off + 3] as usize);
 
             if prev_tag_size == expected_prev {
                 return Some(i);
@@ -363,9 +371,7 @@ mod tests {
         let total_len = 107u16;
         // Verify frame_length encoding
         let frame_len_encoded: u16 =
-            (((hdr[3] as u16) & 0x03) << 11) |
-            ((hdr[4] as u16) << 3) |
-            ((hdr[5] as u16) >> 5);
+            (((hdr[3] as u16) & 0x03) << 11) | ((hdr[4] as u16) << 3) | ((hdr[5] as u16) >> 5);
         assert_eq!(frame_len_encoded, total_len);
     }
 

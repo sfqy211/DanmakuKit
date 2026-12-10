@@ -40,10 +40,7 @@ pub async fn select_best_danmu_host(hosts: &[Value]) -> Option<&Value> {
     }
 
     let probes = hosts.iter().map(|host| async move {
-        let name = host
-            .get("host")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let name = host.get("host").and_then(Value::as_str).unwrap_or_default();
         let port = host.get("wss_port").and_then(Value::as_u64).unwrap_or(443);
         let latency = probe_host_latency(name, port).await;
         (host, latency)
@@ -53,10 +50,7 @@ pub async fn select_best_danmu_host(hosts: &[Value]) -> Option<&Value> {
     let mut best: Option<(&Value, Duration)> = None;
     for (host, latency) in results {
         let Some(latency) = latency else { continue };
-        let name = host
-            .get("host")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let name = host.get("host").and_then(Value::as_str).unwrap_or_default();
         log::debug!("主机探测 {name} {}ms", latency.as_millis());
         if best.is_none_or(|(_, best_latency)| latency < best_latency) {
             best = Some((host, latency));

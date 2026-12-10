@@ -154,7 +154,12 @@ pub fn aggregate(
             continue;
         }
         let (key, name, url, emoji) = if let Some(meta) = emoticon_meta(&event) {
-            (format!("emoticon:{}", meta.unique), meta.name, meta.url, None)
+            (
+                format!("emoticon:{}", meta.unique),
+                meta.name,
+                meta.url,
+                None,
+            )
         } else if is_emoji_only(&event.content) {
             (
                 format!("emoji:{}", event.content.trim()),
@@ -286,9 +291,12 @@ mod tests {
 
     #[test]
     fn aggregates_with_sender_details() {
-        let events: Vec<DanmakuEvent> =
-            serde_json::from_value(json!([danmaku("👀", "a"), danmaku("👀", "a"), danmaku("👀", "b")]))
-                .expect("events");
+        let events: Vec<DanmakuEvent> = serde_json::from_value(json!([
+            danmaku("👀", "a"),
+            danmaku("👀", "a"),
+            danmaku("👀", "b")
+        ]))
+        .expect("events");
         let groups = aggregate(events.into_iter(), true, 1);
         assert_eq!(groups[0]["senderCount"], 2);
         assert_eq!(groups[0]["senders"][0]["username"], "a");

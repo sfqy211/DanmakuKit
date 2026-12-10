@@ -3,7 +3,9 @@ use crate::bili::wbi::{extract_wbi_key_from_url, sign_wbi, WbiKeyCache, WbiKeys}
 use crate::models::account::LoginStatus;
 use crate::models::gift::{GiftBagItem, GiftConfig, WalletInfo};
 use crate::models::response::BiliResponse;
-use crate::models::room::{Emoticon, EmoticonPackage, LiveStatusInfo, Room, RoomInfo, SearchRoomResult};
+use crate::models::room::{
+    Emoticon, EmoticonPackage, LiveStatusInfo, Room, RoomInfo, SearchRoomResult,
+};
 use crate::models::stream::{StreamInfo, UrlInfo};
 use regex::Regex;
 use serde_json::Value;
@@ -36,7 +38,9 @@ impl BiliApiClient {
 
     /// 获取有效凭据（优先使用已登录凭据，否则使用匿名凭据）
     fn effective_credential(&self) -> &BiliCredential {
-        self.credential.as_ref().unwrap_or(&self.anonymous_credential)
+        self.credential
+            .as_ref()
+            .unwrap_or(&self.anonymous_credential)
     }
 
     pub async fn nav(&self) -> Result<NavInfo, String> {
@@ -68,13 +72,23 @@ impl BiliApiClient {
         }
 
         Ok(NavInfo {
-            is_login: data.get("isLogin").and_then(Value::as_bool).unwrap_or(false),
-            mid: data
-                .get("mid")
-                .and_then(value_as_u64)
-                .or_else(|| data.get("mid").and_then(Value::as_str).and_then(|v| v.parse().ok())),
-            uname: data.get("uname").and_then(Value::as_str).map(ToString::to_string),
-            face: data.get("face").and_then(Value::as_str).map(ToString::to_string),
+            is_login: data
+                .get("isLogin")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            mid: data.get("mid").and_then(value_as_u64).or_else(|| {
+                data.get("mid")
+                    .and_then(Value::as_str)
+                    .and_then(|v| v.parse().ok())
+            }),
+            uname: data
+                .get("uname")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
+            face: data
+                .get("face")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
             wbi_keys: keys,
         })
     }
@@ -102,7 +116,10 @@ impl BiliApiClient {
         let response = self
             .get_json(
                 "https://api.live.bilibili.com/room/v1/Room/get_info",
-                Some(BTreeMap::from([("room_id".to_string(), room_id.to_string())])),
+                Some(BTreeMap::from([(
+                    "room_id".to_string(),
+                    room_id.to_string(),
+                )])),
             )
             .await?;
 
@@ -166,12 +183,11 @@ impl BiliApiClient {
                 .or_else(|| data.get("area_v2_parent_name"))
                 .and_then(Value::as_str)
                 .map(ToString::to_string),
-            description: data.get("description").and_then(Value::as_str).map(ToString::to_string),
-            is_live: data
-                .get("live_status")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                == 1,
+            description: data
+                .get("description")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
+            is_live: data.get("live_status").and_then(Value::as_u64).unwrap_or(0) == 1,
         })
     }
 
@@ -208,7 +224,10 @@ impl BiliApiClient {
             .ok_or_else(|| "未找到该 UID 对应的直播间".to_string())?;
 
         Ok(SearchRoomResult {
-            room_id: entry.get("room_id").and_then(value_as_u64).unwrap_or_default(),
+            room_id: entry
+                .get("room_id")
+                .and_then(value_as_u64)
+                .unwrap_or_default(),
             uid: entry.get("uid").and_then(value_as_u64),
             uname: entry
                 .get("uname")
@@ -220,13 +239,20 @@ impl BiliApiClient {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            cover: entry.get("cover").and_then(Value::as_str).map(ToString::to_string),
+            cover: entry
+                .get("cover")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
             avatar: entry
                 .get("face")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string),
-            is_live: entry.get("live_status").and_then(Value::as_u64).unwrap_or(0) == 1,
+            is_live: entry
+                .get("live_status")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                == 1,
         })
     }
 
@@ -247,9 +273,8 @@ impl BiliApiClient {
             .map(|uid| format!("uids[]={uid}"))
             .collect::<Vec<_>>()
             .join("&");
-        let url = format!(
-            "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?{query}"
-        );
+        let url =
+            format!("https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?{query}");
 
         let response = self.get_json(&url, None).await?;
         ensure_success(&response)?;
@@ -277,7 +302,14 @@ impl BiliApiClient {
                     .get("live_time")
                     .and_then(Value::as_i64)
                     .filter(|t| *t > 0);
-                result.insert(uid, LiveStatusInfo { is_live, title, live_start_time });
+                result.insert(
+                    uid,
+                    LiveStatusInfo {
+                        is_live,
+                        title,
+                        live_start_time,
+                    },
+                );
             }
         }
 
@@ -338,7 +370,10 @@ impl BiliApiClient {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
-                cover: item.get("room_cover").and_then(Value::as_str).map(String::from),
+                cover: item
+                    .get("room_cover")
+                    .and_then(Value::as_str)
+                    .map(String::from),
                 avatar,
                 is_live: true,
             });
@@ -348,7 +383,10 @@ impl BiliApiClient {
     }
 
     /// 视频信息（标题、UP 主、分 P 列表）。听视频模式用，无需 WBI 签名。
-    pub async fn get_video_info(&self, bvid: &str) -> Result<crate::models::video::VideoInfo, String> {
+    pub async fn get_video_info(
+        &self,
+        bvid: &str,
+    ) -> Result<crate::models::video::VideoInfo, String> {
         let response = self
             .get_json(
                 "https://api.bilibili.com/x/web-interface/view",
@@ -369,10 +407,25 @@ impl BiliApiClient {
             let title = s.get("title").and_then(Value::as_str)?.to_string();
             let id = s.get("id").and_then(Value::as_u64)?;
             let mut episodes = Vec::new();
-            for section in s.get("sections").and_then(Value::as_array).cloned().unwrap_or_default() {
-                for ep in section.get("episodes").and_then(Value::as_array).cloned().unwrap_or_default() {
-                    let Some(bvid) = ep.get("bvid").and_then(Value::as_str).map(String::from) else { continue };
-                    let Some(cid) = ep.get("cid").and_then(Value::as_u64) else { continue };
+            for section in s
+                .get("sections")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                for ep in section
+                    .get("episodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    let Some(bvid) = ep.get("bvid").and_then(Value::as_str).map(String::from)
+                    else {
+                        continue;
+                    };
+                    let Some(cid) = ep.get("cid").and_then(Value::as_u64) else {
+                        continue;
+                    };
                     episodes.push(crate::models::video::SeasonEpisode {
                         bvid,
                         cid,
@@ -387,12 +440,22 @@ impl BiliApiClient {
                             .and_then(Value::as_str)
                             .unwrap_or_default()
                             .to_string(),
-                        cover: ep.pointer("/arc/pic").and_then(Value::as_str).map(String::from),
-                        duration: ep.pointer("/arc/duration").and_then(Value::as_u64).unwrap_or(0),
+                        cover: ep
+                            .pointer("/arc/pic")
+                            .and_then(Value::as_str)
+                            .map(String::from),
+                        duration: ep
+                            .pointer("/arc/duration")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
                     });
                 }
             }
-            Some(crate::models::video::SeasonInfo { id, title, episodes })
+            Some(crate::models::video::SeasonInfo {
+                id,
+                title,
+                episodes,
+            })
         });
 
         Ok(crate::models::video::VideoInfo {
@@ -412,7 +475,10 @@ impl BiliApiClient {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            owner_avatar: data.pointer("/owner/face").and_then(Value::as_str).map(String::from),
+            owner_avatar: data
+                .pointer("/owner/face")
+                .and_then(Value::as_str)
+                .map(String::from),
             cover: data.get("pic").and_then(Value::as_str).map(String::from),
             duration: data.get("duration").and_then(Value::as_u64).unwrap_or(0),
             pages: pages
@@ -495,7 +561,11 @@ impl BiliApiClient {
     }
 
     /// 视频字幕（CC）：取第一条可用字幕轨的全文。无字幕返回空数组。
-    pub async fn get_video_subtitle(&self, bvid: &str, cid: u64) -> Result<Vec<crate::models::video::SubtitleLine>, String> {
+    pub async fn get_video_subtitle(
+        &self,
+        bvid: &str,
+        cid: u64,
+    ) -> Result<Vec<crate::models::video::SubtitleLine>, String> {
         let keys = self.get_or_fetch_wbi_keys().await?;
         let params = BTreeMap::from([
             ("bvid".to_string(), bvid.to_string()),
@@ -512,7 +582,9 @@ impl BiliApiClient {
             .and_then(Value::as_array)
             .and_then(|list| list.first())
             .cloned();
-        let Some(track) = track else { return Ok(Vec::new()) };
+        let Some(track) = track else {
+            return Ok(Vec::new());
+        };
         let subtitle_url = track
             .get("subtitle_url")
             .and_then(Value::as_str)
@@ -569,7 +641,11 @@ impl BiliApiClient {
         let total = response
             .pointer("/data/cursor/all_count")
             .and_then(Value::as_i64)
-            .or_else(|| response.pointer("/data/page/acount").and_then(Value::as_i64))
+            .or_else(|| {
+                response
+                    .pointer("/data/page/acount")
+                    .and_then(Value::as_i64)
+            })
             .unwrap_or(0);
         let replies = response
             .pointer("/data/replies")
@@ -587,7 +663,10 @@ impl BiliApiClient {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_string(),
-                    member_avatar: item.pointer("/member/avatar").and_then(Value::as_str).map(String::from),
+                    member_avatar: item
+                        .pointer("/member/avatar")
+                        .and_then(Value::as_str)
+                        .map(String::from),
                     content: item
                         .pointer("/content/message")
                         .and_then(Value::as_str)
@@ -605,7 +684,11 @@ impl BiliApiClient {
     }
 
     /// 搜索视频（听视频模式）。结果标题含高亮标签需剥除；时长为 mm:ss 字符串需换算秒。
-    pub async fn search_videos(&self, keyword: &str, page: u32) -> Result<crate::models::video::SearchVideoPage, String> {
+    pub async fn search_videos(
+        &self,
+        keyword: &str,
+        page: u32,
+    ) -> Result<crate::models::video::SearchVideoPage, String> {
         let response = self
             .get_json(
                 "https://api.bilibili.com/x/web-interface/search/type",
@@ -621,7 +704,11 @@ impl BiliApiClient {
 
         let data = response.get("data").cloned().unwrap_or_default();
         let total = data.get("numResults").and_then(Value::as_i64).unwrap_or(0);
-        let results = data.get("result").and_then(Value::as_array).cloned().unwrap_or_default();
+        let results = data
+            .get("result")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
 
         let strip_html = |text: &str| -> String {
             let mut out = String::with_capacity(text.len());
@@ -638,7 +725,10 @@ impl BiliApiClient {
         };
 
         let parse_duration = |text: &str| -> u64 {
-            let parts: Vec<u64> = text.split(':').filter_map(|p| p.trim().parse().ok()).collect();
+            let parts: Vec<u64> = text
+                .split(':')
+                .filter_map(|p| p.trim().parse().ok())
+                .collect();
             match parts.as_slice() {
                 [s] => *s,
                 [m, s] => m * 60 + s,
@@ -663,7 +753,11 @@ impl BiliApiClient {
                         .unwrap_or_default()
                         .to_string(),
                     cover: item.get("pic").and_then(Value::as_str).map(|u| {
-                        if u.starts_with("//") { format!("https:{u}") } else { u.to_string() }
+                        if u.starts_with("//") {
+                            format!("https:{u}")
+                        } else {
+                            u.to_string()
+                        }
                     }),
                     duration: item
                         .get("duration")
@@ -674,16 +768,29 @@ impl BiliApiClient {
             })
             .collect();
 
-        Ok(crate::models::video::SearchVideoPage { total, keyword: keyword.to_string(), list })
+        Ok(crate::models::video::SearchVideoPage {
+            total,
+            keyword: keyword.to_string(),
+            list,
+        })
     }
 
     /// 点赞/取消点赞评论（需登录）。like=true 点赞，false 取消。
-    pub async fn like_reply(&self, oid: u64, rpid: u64, like: bool, csrf: &str) -> Result<(), String> {
+    pub async fn like_reply(
+        &self,
+        oid: u64,
+        rpid: u64,
+        like: bool,
+        csrf: &str,
+    ) -> Result<(), String> {
         let form = BTreeMap::from([
             ("oid".to_string(), oid.to_string()),
             ("type".to_string(), "1".to_string()),
             ("rpid".to_string(), rpid.to_string()),
-            ("action".to_string(), if like { "1" } else { "0" }.to_string()),
+            (
+                "action".to_string(),
+                if like { "1" } else { "0" }.to_string(),
+            ),
             ("csrf".to_string(), csrf.to_string()),
         ]);
         let response = self
@@ -729,7 +836,10 @@ impl BiliApiClient {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            member_avatar: reply.pointer("/member/avatar").and_then(Value::as_str).map(String::from),
+            member_avatar: reply
+                .pointer("/member/avatar")
+                .and_then(Value::as_str)
+                .map(String::from),
             content: reply
                 .pointer("/content/message")
                 .and_then(Value::as_str)
@@ -784,7 +894,10 @@ impl BiliApiClient {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_string(),
-                    member_avatar: item.pointer("/member/avatar").and_then(Value::as_str).map(String::from),
+                    member_avatar: item
+                        .pointer("/member/avatar")
+                        .and_then(Value::as_str)
+                        .map(String::from),
                     content: item
                         .pointer("/content/message")
                         .and_then(Value::as_str)
@@ -802,7 +915,9 @@ impl BiliApiClient {
     }
 
     /// 稍后再看列表（只读取来听）
-    pub async fn list_watch_later(&self) -> Result<Vec<crate::models::video::WatchLaterItem>, String> {
+    pub async fn list_watch_later(
+        &self,
+    ) -> Result<Vec<crate::models::video::WatchLaterItem>, String> {
         let response = self
             .get_json("https://api.bilibili.com/x/v2/history/toview/web", None)
             .await?;
@@ -862,7 +977,11 @@ impl BiliApiClient {
 
     /// 视频音频流：DASH 音轨里取最高码率的 CDN 地址（需经本地代理补 Referer 取流）。
     /// playurl 需要 WBI 签名；fnval=16 即 DASH，音轨 id 越大码率越高（30280=192k）。
-    pub async fn get_video_audio_url(&self, bvid: &str, cid: u64) -> Result<(String, String), String> {
+    pub async fn get_video_audio_url(
+        &self,
+        bvid: &str,
+        cid: u64,
+    ) -> Result<(String, String), String> {
         let keys = self.get_or_fetch_wbi_keys().await?;
         let params = BTreeMap::from([
             ("bvid".to_string(), bvid.to_string()),
@@ -875,7 +994,10 @@ impl BiliApiClient {
         let signed = sign_wbi(params, &keys.mixin_key());
 
         let response = self
-            .get_json("https://api.bilibili.com/x/player/wbi/playurl", Some(signed))
+            .get_json(
+                "https://api.bilibili.com/x/player/wbi/playurl",
+                Some(signed),
+            )
             .await?;
         ensure_success(&response)?;
 
@@ -912,14 +1034,10 @@ impl BiliApiClient {
         // URL 兜底链：base_url 失效时依次尝试 backup_url
         let url = ["base_url", "backup_url"]
             .iter()
-            .find_map(|key| {
-                match best.get(key) {
-                    Some(Value::String(u)) => Some(u.clone()),
-                    Some(Value::Array(list)) => list
-                        .iter()
-                        .find_map(|u| u.as_str().map(String::from)),
-                    _ => None,
-                }
+            .find_map(|key| match best.get(key) {
+                Some(Value::String(u)) => Some(u.clone()),
+                Some(Value::Array(list)) => list.iter().find_map(|u| u.as_str().map(String::from)),
+                _ => None,
             })
             .filter(|u| !u.is_empty())
             .ok_or_else(|| "音轨缺少可用 URL".to_string())?;
@@ -932,7 +1050,10 @@ impl BiliApiClient {
     }
 
     /// 我创建的收藏夹列表（听视频模式的专辑入口，需登录）
-    pub async fn list_fav_folders(&self, mid: u64) -> Result<Vec<crate::models::video::FavFolder>, String> {
+    pub async fn list_fav_folders(
+        &self,
+        mid: u64,
+    ) -> Result<Vec<crate::models::video::FavFolder>, String> {
         let response = self
             .get_json(
                 "https://api.bilibili.com/x/v3/fav/folder/created/list-all",
@@ -1025,7 +1146,11 @@ impl BiliApiClient {
         Ok(crate::models::video::FavResourcePage { total, list })
     }
 
-    pub async fn search_rooms_by_name(&self, keyword: &str, page: u32) -> Result<Vec<SearchRoomResult>, String> {
+    pub async fn search_rooms_by_name(
+        &self,
+        keyword: &str,
+        page: u32,
+    ) -> Result<Vec<SearchRoomResult>, String> {
         let response = self
             .get_json(
                 "https://api.bilibili.com/x/web-interface/search/type",
@@ -1062,9 +1187,18 @@ impl BiliApiClient {
             .iter()
             .filter_map(|item| {
                 let room_id = item.get("roomid").and_then(value_as_u64)?;
-                let uname = item.get("uname").and_then(Value::as_str).unwrap_or_default();
-                let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
-                let cover = item.get("cover").and_then(Value::as_str).map(normalize_cover_url);
+                let uname = item
+                    .get("uname")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let cover = item
+                    .get("cover")
+                    .and_then(Value::as_str)
+                    .map(normalize_cover_url);
 
                 Some(SearchRoomResult {
                     room_id,
@@ -1079,10 +1213,8 @@ impl BiliApiClient {
             .collect();
 
         // 收集已有 room_id，避免重复
-        let live_room_ids: std::collections::HashSet<u64> = results
-            .iter()
-            .map(|r| r.room_id)
-            .collect();
+        let live_room_ids: std::collections::HashSet<u64> =
+            results.iter().map(|r| r.room_id).collect();
 
         // 解析 live_user 结果（包含未直播的主播，带 roomid）
         let user_items = result
@@ -1097,9 +1229,18 @@ impl BiliApiClient {
                 _ => continue,
             };
 
-            let uname = item.get("uname").and_then(Value::as_str).unwrap_or_default();
-            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
-            let cover = item.get("uface").and_then(Value::as_str).map(normalize_cover_url);
+            let uname = item
+                .get("uname")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let cover = item
+                .get("uface")
+                .and_then(Value::as_str)
+                .map(normalize_cover_url);
 
             results.push(SearchRoomResult {
                 room_id,
@@ -1251,7 +1392,10 @@ impl BiliApiClient {
         let response = self
             .get_json(
                 "https://api.live.bilibili.com/room/v1/Room/get_info",
-                Some(BTreeMap::from([("room_id".to_string(), room_id.to_string())])),
+                Some(BTreeMap::from([(
+                    "room_id".to_string(),
+                    room_id.to_string(),
+                )])),
             )
             .await?;
 
@@ -1438,18 +1582,14 @@ impl BiliApiClient {
         }
 
         let response = request.send().await.map_err(|error| error.to_string())?;
-        response.json::<Value>().await.map_err(|error| error.to_string())
+        response
+            .json::<Value>()
+            .await
+            .map_err(|error| error.to_string())
     }
 
-    async fn post_form(
-        &self,
-        url: &str,
-        form: &BTreeMap<String, String>,
-    ) -> Result<Value, String> {
-        let mut request = self
-            .client
-            .post(url)
-            .header("Referer", super::BILI_REFERER);
+    async fn post_form(&self, url: &str, form: &BTreeMap<String, String>) -> Result<Value, String> {
+        let mut request = self.client.post(url).header("Referer", super::BILI_REFERER);
 
         // 始终发送 Cookie（至少包含 buvid3）
         let cookie_header = self.effective_credential().cookie_header();
@@ -1463,7 +1603,10 @@ impl BiliApiClient {
             .await
             .map_err(|error| error.to_string())?;
 
-        response.json::<Value>().await.map_err(|error| error.to_string())
+        response
+            .json::<Value>()
+            .await
+            .map_err(|error| error.to_string())
     }
 
     pub async fn send_danmaku(
@@ -1541,8 +1684,7 @@ impl BiliApiClient {
     const ROOM_GIFT_LIST_URL: &str =
         "https://api.live.bilibili.com/xlive/web-room/v1/giftPanel/roomGiftList";
     /// 礼物背包列表 URL（需登录，room_id 必须为真实房间号）
-    const GIFT_BAG_LIST_URL: &str =
-        "https://api.live.bilibili.com/xlive/web-room/v1/gift/bag_list";
+    const GIFT_BAG_LIST_URL: &str = "https://api.live.bilibili.com/xlive/web-room/v1/gift/bag_list";
     /// 直播间用户信息 URL（含瓜子余额 wallet 字段）
     const GIFT_WALLET_URL: &str =
         "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByUser";
@@ -1561,7 +1703,9 @@ impl BiliApiClient {
             ("platform".to_string(), "pc".to_string()),
             ("room_id".to_string(), room_id.to_string()),
         ]);
-        let response = self.get_json(Self::ROOM_GIFT_LIST_URL, Some(params)).await?;
+        let response = self
+            .get_json(Self::ROOM_GIFT_LIST_URL, Some(params))
+            .await?;
         ensure_success(&response)?;
 
         let list = response
@@ -1859,7 +2003,10 @@ fn normalize_cover_url(input: &str) -> String {
 
 fn parse_emoticon_package(value: &Value) -> Result<EmoticonPackage, String> {
     Ok(EmoticonPackage {
-        pkg_id: value.get("pkg_id").and_then(value_as_u64).unwrap_or_default(),
+        pkg_id: value
+            .get("pkg_id")
+            .and_then(value_as_u64)
+            .unwrap_or_default(),
         pkg_name: value
             .get("pkg_name")
             .and_then(Value::as_str)
@@ -1873,7 +2020,12 @@ fn parse_emoticon_package(value: &Value) -> Result<EmoticonPackage, String> {
         emoticons: value
             .get("emoticons")
             .and_then(Value::as_array)
-            .map(|items| items.iter().map(parse_emoticon).collect::<Result<Vec<_>, _>>())
+            .map(|items| {
+                items
+                    .iter()
+                    .map(parse_emoticon)
+                    .collect::<Result<Vec<_>, _>>()
+            })
             .transpose()?
             .unwrap_or_default(),
     })
@@ -1886,7 +2038,10 @@ fn parse_emoticon(value: &Value) -> Result<Emoticon, String> {
         .ok_or_else(|| "表情缺少 url 字段".to_string())?;
 
     Ok(Emoticon {
-        emoji: value.get("emoji").and_then(Value::as_str).map(ToString::to_string),
+        emoji: value
+            .get("emoji")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
         descript: value
             .get("descript")
             .and_then(Value::as_str)

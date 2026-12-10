@@ -137,12 +137,7 @@ pub fn is_inline_safe(id: &str) -> bool {
 /// 指纹原文。字段用 JSON 数组序列化，避免分隔符歧义。
 ///
 /// 作者 ID 只进摘要，不随消息外传。
-pub fn fingerprint_payload(
-    room_id: &str,
-    event_ts_ms: i64,
-    author_id: u64,
-    text: &str,
-) -> Vec<u8> {
+pub fn fingerprint_payload(room_id: &str, event_ts_ms: i64, author_id: u64, text: &str) -> Vec<u8> {
     serde_json::to_vec(&(FINGERPRINT_SCHEMA, room_id, event_ts_ms, author_id, text))
         .unwrap_or_default()
 }

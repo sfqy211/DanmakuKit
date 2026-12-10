@@ -2,7 +2,7 @@ use base64::Engine;
 use indexmap::IndexMap;
 
 use super::credential::BiliCredential;
-use super::{sign_params_sorted, unix_secs, BILI_REFERER, APPKEY, APPSECRET};
+use super::{sign_params_sorted, unix_secs, APPKEY, APPSECRET, BILI_REFERER};
 
 const WEB_HEARTBEAT_URL: &str =
     "https://live-trace.bilibili.com/xlive/rdata-interface/v1/heartbeat/webHeartBeat";
@@ -101,7 +101,13 @@ pub async fn send_heartbeat(
     data.insert("appkey".to_string(), APPKEY.to_string());
     data.insert("ts".to_string(), now.to_string());
 
-    let sign = sign_params_sorted(&data.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), APPSECRET);
+    let sign = sign_params_sorted(
+        &data
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect::<Vec<_>>(),
+        APPSECRET,
+    );
     data.insert("sign".to_string(), sign);
 
     // 手动构建 form body（按 key 排序，与 sign 计算一致）
@@ -135,8 +141,10 @@ pub async fn send_heartbeat(
             Ok(s) => s,
             Err(e) => return format!("TCP 连接失败: {e}"),
         };
-        tcp.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
-        tcp.set_write_timeout(Some(std::time::Duration::from_secs(10))).ok();
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .ok();
+        tcp.set_write_timeout(Some(std::time::Duration::from_secs(10)))
+            .ok();
 
         let connector = match native_tls::TlsConnector::new() {
             Ok(c) => c,

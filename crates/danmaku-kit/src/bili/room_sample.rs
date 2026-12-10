@@ -25,10 +25,7 @@ pub type RoomSocket =
 /// 连接目标房间并完成认证，返回可直接读写的 socket。
 ///
 /// 只负责建连：不注册到 App、不切换当前直播间、不写上下文缓冲。
-pub async fn connect_room_socket(
-    api: &BiliApiClient,
-    room_id: u64,
-) -> Result<RoomSocket, String> {
+pub async fn connect_room_socket(api: &BiliApiClient, room_id: u64) -> Result<RoomSocket, String> {
     let danmu_info = api.get_danmu_info(room_id).await?;
     let data = danmu_info
         .get("data")
@@ -49,10 +46,7 @@ pub async fn connect_room_socket(
         .get("host")
         .and_then(Value::as_str)
         .ok_or_else(|| "host_list 缺少 host".to_string())?;
-    let wss_port = host
-        .get("wss_port")
-        .and_then(Value::as_u64)
-        .unwrap_or(443);
+    let wss_port = host.get("wss_port").and_then(Value::as_u64).unwrap_or(443);
     let url = format!("wss://{ws_host}:{wss_port}/sub");
 
     let (mut stream, _) = connect_async(&url)
@@ -88,10 +82,14 @@ pub async fn connect_room_socket(
         Message::Binary(bytes) => bytes,
         _ => return Err("弹幕认证回复不是二进制消息".to_string()),
     };
-    let auth_ok = decode_packets(&auth_bytes)?.iter().any(|packet| match packet {
-        ParsedPacket::AuthReply(payload) => payload.get("code").and_then(Value::as_i64) == Some(0),
-        _ => false,
-    });
+    let auth_ok = decode_packets(&auth_bytes)?
+        .iter()
+        .any(|packet| match packet {
+            ParsedPacket::AuthReply(payload) => {
+                payload.get("code").and_then(Value::as_i64) == Some(0)
+            }
+            _ => false,
+        });
     if !auth_ok {
         return Err("弹幕认证失败（房间可能未开播或房间号无效）".to_string());
     }

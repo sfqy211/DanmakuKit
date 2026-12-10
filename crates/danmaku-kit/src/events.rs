@@ -8,18 +8,11 @@
 
 use crate::message::{DanmakuEvent, EventExtra, Medal};
 use crate::protocol::{parse_object_medal, system_unix_now, to_unix_seconds, value_as_u64};
-use crate::util::{
-    duration_by_price, enforce_https, generate_laplace_uid, resolve_uid,
-};
+use crate::util::{duration_by_price, enforce_https, generate_laplace_uid, resolve_uid};
 use serde_json::Value;
 
 /// 构造一条最小事件，其余字段由调用方按需覆盖。
-fn base(
-    event_type: &str,
-    id: String,
-    room_id: u64,
-    timestamp: u64,
-) -> DanmakuEvent {
+fn base(event_type: &str, id: String, room_id: u64, timestamp: u64) -> DanmakuEvent {
     DanmakuEvent {
         id,
         room_id,
@@ -57,7 +50,10 @@ fn base(
 /// 从 `uinfo.medal` 取勋章（`INTERACT_WORD`、`ENTRY_EFFECT` 等共用）。
 fn uinfo_medal(uinfo: &Value) -> Option<Medal> {
     let medal = uinfo.get("medal")?;
-    let name = medal.get("name").and_then(Value::as_str).unwrap_or_default();
+    let name = medal
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     (!name.trim().is_empty()).then(|| Medal {
         name: name.to_string(),
         level: medal.get("level").and_then(value_as_u64).unwrap_or(0),
@@ -141,7 +137,10 @@ pub fn parse_room_meta_update(command: &Value, room_id: u64) -> Option<DanmakuEv
 pub fn parse_room_name_update(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
     let data = command.get("data")?;
     let timestamp = system_unix_now();
-    let title = data.get("title").and_then(Value::as_str).unwrap_or_default();
+    let title = data
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
 
     let mut event = base(
         "roomName",
@@ -186,10 +185,7 @@ fn parse_room_mute(command: &Value, room_id: u64, event_type: &str) -> Option<Da
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    event.extra.mute_by = data
-        .get("type")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    event.extra.mute_by = data.get("type").and_then(Value::as_str).map(str::to_string);
     event.extra.mute_level = data
         .get("level")
         .and_then(value_as_u64)
@@ -358,10 +354,8 @@ pub fn parse_entry_effect(command: &Value, room_id: u64) -> Option<DanmakuEvent>
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    event.avatar = Some(enforce_https(
-        data.get("face").and_then(Value::as_str),
-    ))
-    .filter(|url| !url.is_empty());
+    event.avatar =
+        Some(enforce_https(data.get("face").and_then(Value::as_str))).filter(|url| !url.is_empty());
     event.guard_level = data
         .get("privilege_type")
         .and_then(value_as_u64)
@@ -640,7 +634,10 @@ pub fn parse_lottery_start(command: &Value, room_id: u64) -> Option<DanmakuEvent
         .get("award_name")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let danmu = data.get("danmu").and_then(Value::as_str).unwrap_or_default();
+    let danmu = data
+        .get("danmu")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
 
     let mut event = base(
         "lotteryStart",
@@ -742,9 +739,9 @@ pub fn parse_red_envelope_start(command: &Value, room_id: u64) -> Option<Danmaku
         .get("awards")
         .and_then(Value::as_array)
         .is_some_and(|awards| {
-            awards.iter().any(|award| {
-                award.get("gift_id").and_then(value_as_u64) == Some(0)
-            })
+            awards
+                .iter()
+                .any(|award| award.get("gift_id").and_then(value_as_u64) == Some(0))
         });
     let total_price = data.get("total_price").and_then(value_as_u64).unwrap_or(0);
     let price = total_price as f64 / 1000.0;
@@ -869,8 +866,7 @@ pub fn parse_online_rank_update_v3(command: &Value, room_id: u64) -> Option<Danm
         .map(|entry| {
             let uid = entry.get_u64(1).unwrap_or(0);
             let uinfo = entry.get_message(8);
-            let resolved_uid =
-                resolve_uid(uid, uinfo.as_ref().map(pb_message_as_json).as_ref());
+            let resolved_uid = resolve_uid(uid, uinfo.as_ref().map(pb_message_as_json).as_ref());
             serde_json::json!({
                 "uid": resolved_uid,
                 "face": entry.get_str(2).unwrap_or_default(),
@@ -925,7 +921,10 @@ pub fn parse_open_platform_message(command: &Value, room_id: u64) -> Option<Danm
     let open_id = data.get("open_id").and_then(Value::as_str);
     let raw_uid = data.get("uid").and_then(value_as_u64).unwrap_or(0);
     let luid = generate_laplace_uid(open_id, raw_uid);
-    let msg_id = data.get("msg_id").and_then(Value::as_str).unwrap_or_default();
+    let msg_id = data
+        .get("msg_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
 
     let mut event = base(
         "danmaku",
@@ -948,11 +947,11 @@ pub fn parse_open_platform_message(command: &Value, room_id: u64) -> Option<Danm
         .get("uface")
         .and_then(Value::as_str)
         .map(|face| enforce_https(Some(face)));
-    event.guard_level = data
-        .get("guard_level")
-        .and_then(value_as_u64)
-        .unwrap_or(0) as u8;
-    event.is_admin = data.get("is_admin").and_then(Value::as_bool).unwrap_or(false);
+    event.guard_level = data.get("guard_level").and_then(value_as_u64).unwrap_or(0) as u8;
+    event.is_admin = data
+        .get("is_admin")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     event.medal = Some(Medal {
         name: data
             .get("fans_medal_name")
@@ -1055,10 +1054,7 @@ pub fn parse_open_platform_gift(command: &Value, room_id: u64) -> Option<Danmaku
     event.gift_name = Some(gift_name.to_string());
     event.count = Some(gift_num as u32);
     event.price = Some(total as u32);
-    event.guard_level = data
-        .get("guard_level")
-        .and_then(value_as_u64)
-        .unwrap_or(0) as u8;
+    event.guard_level = data.get("guard_level").and_then(value_as_u64).unwrap_or(0) as u8;
     event.medal = Some(Medal {
         name: data
             .get("fans_medal_name")
@@ -1110,10 +1106,7 @@ pub fn parse_open_platform_super_chat(command: &Value, room_id: u64) -> Option<D
 
     let mut event = base(
         "superChat",
-        format!(
-            "{timestamp}:{room_id}:{}",
-            message_id.unwrap_or_default()
-        ),
+        format!("{timestamp}:{room_id}:{}", message_id.unwrap_or_default()),
         room_id,
         timestamp,
     );
@@ -1133,10 +1126,7 @@ pub fn parse_open_platform_super_chat(command: &Value, room_id: u64) -> Option<D
         .and_then(Value::as_str)
         .map(|face| enforce_https(Some(face)));
     event.price = Some(rmb as u32);
-    event.guard_level = data
-        .get("guard_level")
-        .and_then(value_as_u64)
-        .unwrap_or(0) as u8;
+    event.guard_level = data.get("guard_level").and_then(value_as_u64).unwrap_or(0) as u8;
     event.gift_name = Some("醒目留言".to_string());
     event.count = Some(1);
     event.medal = Some(Medal {
@@ -1194,10 +1184,7 @@ pub fn parse_open_platform_like(command: &Value, room_id: u64) -> Option<Danmaku
         .get("uface")
         .and_then(Value::as_str)
         .map(|face| enforce_https(Some(face)));
-    event.guard_level = data
-        .get("guard_level")
-        .and_then(value_as_u64)
-        .unwrap_or(0) as u8;
+    event.guard_level = data.get("guard_level").and_then(value_as_u64).unwrap_or(0) as u8;
     event.count = Some(1);
     Some(event)
 }
@@ -1240,10 +1227,7 @@ pub fn parse_open_platform_guard(command: &Value, room_id: u64) -> Option<Danmak
     let open_id = user.get("open_id").and_then(Value::as_str);
     let raw_uid = user.get("uid").and_then(value_as_u64).unwrap_or(0);
     let luid = generate_laplace_uid(open_id, raw_uid);
-    let guard_level = data
-        .get("guard_level")
-        .and_then(value_as_u64)
-        .unwrap_or(0);
+    let guard_level = data.get("guard_level").and_then(value_as_u64).unwrap_or(0);
     let guard_num = data.get("guard_num").and_then(value_as_u64).unwrap_or(1);
     let (guard_name, guard_price) = crate::util::guard_info(guard_level);
     let unit_price = data
@@ -1254,7 +1238,12 @@ pub fn parse_open_platform_guard(command: &Value, room_id: u64) -> Option<Danmak
 
     let mut event = base(
         "guard",
-        format!("{timestamp}:{room_id}:{}:{total}", user.get("uname").and_then(Value::as_str).unwrap_or_default()),
+        format!(
+            "{timestamp}:{room_id}:{}:{total}",
+            user.get("uname")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        ),
         room_id,
         timestamp,
     );

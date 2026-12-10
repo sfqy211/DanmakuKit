@@ -130,7 +130,11 @@ pub fn event_type_of(name: &str) -> Option<String> {
 pub fn implemented_events() -> Vec<String> {
     read_events()
         .iter()
-        .filter(|event| event.get("danmakuKit").is_some_and(|value| !value.is_null()))
+        .filter(|event| {
+            event
+                .get("danmakuKit")
+                .is_some_and(|value| !value.is_null())
+        })
         .filter_map(|event| event.get("name").and_then(Value::as_str))
         .map(str::to_string)
         .collect()

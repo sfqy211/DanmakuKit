@@ -15,10 +15,10 @@ pub mod api;
 pub mod heartbeat;
 #[cfg(feature = "bili-ws")]
 pub mod room_sample;
-#[cfg(feature = "bili-ws")]
-pub mod ws;
 #[cfg(feature = "video-danmaku")]
 pub mod video_danmaku;
+#[cfg(feature = "bili-ws")]
+pub mod ws;
 
 /// Bilibili Android app key
 pub const APPKEY: &str = "4409e2ce8ffd12b8";

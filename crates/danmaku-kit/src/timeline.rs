@@ -125,7 +125,10 @@ pub fn gaps_in_window(
             break;
         }
         if cursor < interval.start_ms {
-            gaps.push(Interval::new(cursor, interval.start_ms.min(observed_until_ms)));
+            gaps.push(Interval::new(
+                cursor,
+                interval.start_ms.min(observed_until_ms),
+            ));
         }
         cursor = cursor.max(interval.end_ms);
         if cursor >= observed_until_ms {
@@ -267,25 +270,23 @@ mod tests {
         // 完全覆盖
         assert!(gaps_in_window(0, 8, &[Interval::new(0, 8)]).is_empty());
         // 无覆盖
-        assert_eq!(
-            gaps_in_window(0, 8, &[]),
-            vec![Interval::new(0, 8)]
-        );
+        assert_eq!(gaps_in_window(0, 8, &[]), vec![Interval::new(0, 8)]);
     }
 
     #[test]
     fn coverage_outside_window_is_clipped() {
         let coverage = vec![Interval::new(-100, 5), Interval::new(7, 100)];
-        assert_eq!(
-            gaps_in_window(0, 10, &coverage),
-            vec![Interval::new(5, 7)]
-        );
+        assert_eq!(gaps_in_window(0, 10, &coverage), vec![Interval::new(5, 7)]);
     }
 
     #[test]
     fn covered_millis_sums_merged_length() {
         assert_eq!(
-            covered_millis(&[Interval::new(0, 5), Interval::new(3, 8), Interval::new(20, 30)]),
+            covered_millis(&[
+                Interval::new(0, 5),
+                Interval::new(3, 8),
+                Interval::new(20, 30)
+            ]),
             18
         );
     }
@@ -297,10 +298,7 @@ mod tests {
         assert_eq!(tracker.observe(1000), None);
         assert_eq!(tracker.observe(31_000), Some(Interval::new(1000, 31_000)));
         // 第二次从上一证据续上
-        assert_eq!(
-            tracker.observe(61_000),
-            Some(Interval::new(31_000, 61_000))
-        );
+        assert_eq!(tracker.observe(61_000), Some(Interval::new(31_000, 61_000)));
     }
 
     #[test]

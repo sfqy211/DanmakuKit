@@ -48,11 +48,15 @@ impl BiliCredential {
     }
 
     pub fn has_sessdata(&self) -> bool {
-        self.sessdata.as_deref().is_some_and(|value| !value.is_empty())
+        self.sessdata
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
     }
 
     pub fn has_bili_jct(&self) -> bool {
-        self.bili_jct.as_deref().is_some_and(|value| !value.is_empty())
+        self.bili_jct
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
     }
 
     pub fn csrf(&self) -> Option<&str> {

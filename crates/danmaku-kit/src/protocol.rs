@@ -206,9 +206,7 @@ pub fn parse_danmaku_command(command: &Value, room_id: u64) -> Option<DanmakuEve
         }
         // 开放平台事件
         "LIVE_OPEN_PLATFORM_DM" => crate::events::parse_open_platform_message(command, room_id),
-        "LIVE_OPEN_PLATFORM_SEND_GIFT" => {
-            crate::events::parse_open_platform_gift(command, room_id)
-        }
+        "LIVE_OPEN_PLATFORM_SEND_GIFT" => crate::events::parse_open_platform_gift(command, room_id),
         "LIVE_OPEN_PLATFORM_SUPER_CHAT" => {
             crate::events::parse_open_platform_super_chat(command, room_id)
         }
@@ -1222,7 +1220,10 @@ fn parse_super_chat(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
                 .get("rate")
                 .and_then(value_as_u64)
                 .map(|value| value as u32),
-            token: data.get("token").and_then(Value::as_str).map(str::to_string),
+            token: data
+                .get("token")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             trans_mark: data
                 .get("trans_mark")
                 .and_then(value_as_u64)
@@ -1300,10 +1301,7 @@ fn parse_guard_buy(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         extra: EventExtra {
             toast_type: Some(u32::from(guard_level)),
             toast_amount: Some(count),
-            toast_amount_unit: data
-                .get("unit")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            toast_amount_unit: data.get("unit").and_then(Value::as_str).map(str::to_string),
             toast_name: Some(gift_name.clone()),
             toast_total_count: data
                 .get("target_guard_count")
@@ -1318,9 +1316,7 @@ fn parse_guard_buy(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
                 .and_then(value_as_u64)
                 .map(|value| value as u32),
             price_normalized: price.map(|value| value as f64 / 1000.0),
-            duration: price.map(|value| {
-                crate::util::duration_by_price(value as f64 / 1000.0)
-            }),
+            duration: price.map(|value| crate::util::duration_by_price(value as f64 / 1000.0)),
             ..EventExtra::default()
         },
     })

@@ -1,16 +1,16 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex as StdMutex;
-use tokio::sync::{Mutex as TokioMutex, OnceCell};
-use tokio::sync::mpsc;
-use tokio::net::TcpListener;
+use futures_util::StreamExt;
+use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
+use hyper::body::{Bytes, Frame, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
-use hyper::body::{Bytes, Frame, Incoming};
-use futures_util::StreamExt;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio::sync::{Mutex as TokioMutex, OnceCell};
 
 /// 流代理向下游消费者（如 STT 管线）投递的消息。
 ///
@@ -128,14 +128,21 @@ impl StreamProxyServer {
                         let active_stt_stream = active_stt_stream.clone();
                         let audio_clients = audio_clients.clone();
                         async move {
-                            handle_proxy_request(req, stream_url, vod_url, live_video_url, proxy_client, stt_sender, active_stt_stream, audio_clients).await
+                            handle_proxy_request(
+                                req,
+                                stream_url,
+                                vod_url,
+                                live_video_url,
+                                proxy_client,
+                                stt_sender,
+                                active_stt_stream,
+                                audio_clients,
+                            )
+                            .await
                         }
                     });
 
-                    if let Err(err) = http1::Builder::new()
-                        .serve_connection(io, service)
-                        .await
-                    {
+                    if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
                         log::trace!("流代理连接结束: {err}");
                     }
                 });
@@ -160,7 +167,9 @@ impl StreamProxyServer {
         let audio_clients = self.audio_clients.clone();
         let proxy_client = self.proxy_client.clone();
         self.state
-            .get_or_try_init(|| Self::start_inner(proxy_client, stt_sender, active_stt_stream, audio_clients))
+            .get_or_try_init(|| {
+                Self::start_inner(proxy_client, stt_sender, active_stt_stream, audio_clients)
+            })
             .await
             .map(Arc::clone)
     }
@@ -218,9 +227,15 @@ impl StreamProxyServer {
     }
 
     /// 设置 STT 字节发送器（从 SttManager 注入）
-    pub async fn set_stt_sender(&self, sender: Option<mpsc::Sender<PipelineMessage>>) -> Result<(), String> {
+    pub async fn set_stt_sender(
+        &self,
+        sender: Option<mpsc::Sender<PipelineMessage>>,
+    ) -> Result<(), String> {
         let state = self.ensure_started().await?;
-        *state.stt_sender.lock().map_err(|e| format!("STT 发送器锁失败: {e}"))? = sender;
+        *state
+            .stt_sender
+            .lock()
+            .map_err(|e| format!("STT 发送器锁失败: {e}"))? = sender;
         Ok(())
     }
 
@@ -269,7 +284,15 @@ async fn handle_proxy_request(
 
     match req.uri().path() {
         "/live-audio" => {
-            handle_live_audio(req, stream_url, proxy_client, stt_sender, active_stt_stream, audio_clients).await
+            handle_live_audio(
+                req,
+                stream_url,
+                proxy_client,
+                stt_sender,
+                active_stt_stream,
+                audio_clients,
+            )
+            .await
         }
         // 听视频模式：DASH 音轨代理，Range/206 直通以支持进度条拖动
         "/vod-audio" => handle_vod_audio(req, vod_url, proxy_client).await,
@@ -347,14 +370,17 @@ async fn handle_vod_audio(
         }
     }
 
-    let stream = response.bytes_stream().map(|result: Result<Bytes, reqwest::Error>| {
-        match result {
-            Ok(bytes) => Ok(Frame::data(bytes)),
-            Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
-        }
-    });
+    let stream =
+        response
+            .bytes_stream()
+            .map(|result: Result<Bytes, reqwest::Error>| match result {
+                Ok(bytes) => Ok(Frame::data(bytes)),
+                Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
+            });
 
-    Ok(builder.body(BodyExt::boxed(StreamBody::new(stream))).unwrap())
+    Ok(builder
+        .body(BodyExt::boxed(StreamBody::new(stream)))
+        .unwrap())
 }
 
 /// AI 抓帧专用：代理完整直播流（视频 + 音频）。
@@ -410,12 +436,13 @@ async fn handle_live_video(
             .unwrap());
     }
 
-    let stream = response.bytes_stream().map(|result: Result<Bytes, reqwest::Error>| {
-        match result {
-            Ok(bytes) => Ok(Frame::data(bytes)),
-            Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
-        }
-    });
+    let stream =
+        response
+            .bytes_stream()
+            .map(|result: Result<Bytes, reqwest::Error>| match result {
+                Ok(bytes) => Ok(Frame::data(bytes)),
+                Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
+            });
 
     Ok(Response::builder()
         .status(StatusCode::OK)
@@ -499,23 +526,25 @@ async fn handle_live_audio(
     // 将 reqwest 字节流 → hyper Body 流，同时 tee 到 STT 管道。
     // mpegts.js 在启动/重连时可能短暂存在多个 /live-audio 连接；
     // STT 只接收最新连接，避免同一段音频被并发旧连接重复送入识别器。
-    let stream = response.bytes_stream().map(move |result: Result<Bytes, reqwest::Error>| {
-        let _alive = &client_guard;
-        match result {
-            Ok(bytes) => {
-                // Tee to STT pipeline (Bytes::clone is reference-counted, zero-copy)
-                if active_stt_stream.load(Ordering::Relaxed) == stt_stream_id {
-                    if let Ok(guard) = stt_sender.lock() {
-                        if let Some(sender) = guard.as_ref() {
-                            let _ = sender.try_send(PipelineMessage::Bytes(bytes.clone()));
+    let stream = response
+        .bytes_stream()
+        .map(move |result: Result<Bytes, reqwest::Error>| {
+            let _alive = &client_guard;
+            match result {
+                Ok(bytes) => {
+                    // Tee to STT pipeline (Bytes::clone is reference-counted, zero-copy)
+                    if active_stt_stream.load(Ordering::Relaxed) == stt_stream_id {
+                        if let Ok(guard) = stt_sender.lock() {
+                            if let Some(sender) = guard.as_ref() {
+                                let _ = sender.try_send(PipelineMessage::Bytes(bytes.clone()));
+                            }
                         }
                     }
+                    Ok(Frame::data(bytes))
                 }
-                Ok(Frame::data(bytes))
+                Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
             }
-            Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
-        }
-    });
+        });
 
     let body = BodyExt::boxed(StreamBody::new(stream));
 

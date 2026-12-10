@@ -240,7 +240,10 @@ fn mod_commands_report_targets_and_lists() {
     assert_eq!(revoke.event_type, "modRevoke");
     assert_eq!(revoke.extra.r#mod, Some(67));
 
-    let list = first_event(json!({ "cmd": "ROOM_ADMINS", "data": { "uids": [1, 2, 3] } }), 7);
+    let list = first_event(
+        json!({ "cmd": "ROOM_ADMINS", "data": { "uids": [1, 2, 3] } }),
+        7,
+    );
     assert_eq!(list.event_type, "modList");
     assert_eq!(list.extra.mods, vec![1, 2, 3]);
 }
@@ -311,10 +314,7 @@ fn lottery_start_and_result_keep_rewards() {
         7,
     );
     assert_eq!(result.event_type, "lotteryResult");
-    assert_eq!(
-        result.extra.list.as_ref().unwrap()[0]["uid"],
-        json!(888)
-    );
+    assert_eq!(result.extra.list.as_ref().unwrap()[0]["uid"], json!(888));
 }
 
 #[test]
@@ -434,7 +434,11 @@ fn open_platform_events_map_to_local_types() {
     assert_eq!(gift.price, Some(200));
     assert_eq!(gift.extra.coin_type.as_deref(), Some("gold"));
     // combo_id 取最后一段，避免整串拼进 id
-    assert!(gift.id.starts_with("1723979200:7:4.5:"), "实际 id: {}", gift.id);
+    assert!(
+        gift.id.starts_with("1723979200:7:4.5:"),
+        "实际 id: {}",
+        gift.id
+    );
 
     let enter = first_event(
         json!({
@@ -471,7 +475,10 @@ fn open_platform_guard_uses_guard_table_price() {
 
 #[test]
 fn system_msg_falls_back_to_connection_notice() {
-    let event = first_event(json!({ "cmd": "SYSTEM_MSG", "timestamp": 1_723_979_200 }), 7);
+    let event = first_event(
+        json!({ "cmd": "SYSTEM_MSG", "timestamp": 1_723_979_200 }),
+        7,
+    );
     assert_eq!(event.event_type, "system");
     assert_eq!(event.username, "系统消息");
     assert_eq!(event.content, "直播间已连接：7");

@@ -4,7 +4,9 @@
 //! 事件模型序列化、直播间上下文缓冲、表情判定、FLV 解封装。
 
 use danmaku_kit::bili::credential::BiliCredential;
-use danmaku_kit::bili::wbi::{extract_wbi_key_from_url, get_mixin_key, sign_wbi, WbiKeyCache, WbiKeys};
+use danmaku_kit::bili::wbi::{
+    extract_wbi_key_from_url, get_mixin_key, sign_wbi, WbiKeyCache, WbiKeys,
+};
 use danmaku_kit::bili::{py_quote_plus, sign_params_sorted, unix_secs};
 use danmaku_kit::emoticon::{aggregate, emoticon_meta, is_emoji_only, is_pure_emoticon};
 use danmaku_kit::flv_demux::FlvDemuxer;
@@ -54,7 +56,10 @@ fn anonymous_credential_generates_buvid() {
 #[test]
 fn wbi_extracts_key_and_signs_params() {
     assert_eq!(
-        extract_wbi_key_from_url("https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png").as_deref(),
+        extract_wbi_key_from_url(
+            "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png"
+        )
+        .as_deref(),
         Some("7cd084941338484aae1ad9425b84077c")
     );
 

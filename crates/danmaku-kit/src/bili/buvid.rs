@@ -18,11 +18,19 @@ pub fn generate_buvid() -> String {
 }
 
 pub fn ensure_buvid(credential: &mut BiliCredential) {
-    if credential.buvid3.as_deref().is_none_or(|value| value.is_empty()) {
+    if credential
+        .buvid3
+        .as_deref()
+        .is_none_or(|value| value.is_empty())
+    {
         credential.buvid3 = Some(generate_buvid());
     }
 
-    if credential.buvid4.as_deref().is_none_or(|value| value.is_empty()) {
+    if credential
+        .buvid4
+        .as_deref()
+        .is_none_or(|value| value.is_empty())
+    {
         credential.buvid4 = Some(generate_buvid());
     }
 }
