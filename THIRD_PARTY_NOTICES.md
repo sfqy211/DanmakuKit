@@ -35,3 +35,11 @@ BiliDanmu 原 README 的相关声明原样保留如下。
 `crates/danmaku-kit/src/events.rs` 与 `src/util.rs` 中的解析逻辑与工具函数按上游 `@laplace.live/chat-sdk` 的 `dist/parsers/` 与 `dist/utils/` 移植（Apache-2.0），字段语义、匿名 uid 哈希与时长分档保持一致；本地实现改写为 Rust，并按本仓库的 `DanmakuEvent` 契约统一时间单位与事件命名。
 
 [LAPLACE Chat SDK](https://www.npmjs.com/package/@laplace.live/chat-sdk) · [event-types](https://chat.laplace.live/event-types/) · [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
+
+## DeskRadio 通用能力抽取
+
+`crates/danmaku-kit/src/bili/`（`credential.rs`、`wbi.rs`、`buvid.rs`）、`src/models/`、`src/live_context.rs`、`src/emoticon.rs` 与 `src/flv_demux.rs` 从 sfqy211 维护的 DeskRadio 抽取，保留原有字段、解析行为与测试。源文件中的 `crate::bili::*`、`crate::models::*` 路径在抽取后保持原样，`chrono` 依赖改为标准库实现以避免给共享内核增加依赖。
+
+`models/settings.rs` 与 `locale.rs` 属于客户端配置，依赖 Tauri，未抽取。
+
+[DeskRadio](https://github.com/sfqy211/DeskRadio)

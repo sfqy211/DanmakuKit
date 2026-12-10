@@ -8,6 +8,8 @@ license-file = "../../LICENSE"
 
 [dependencies]
 base64 = "0.22"
+md-5 = "0.10"
+rand = "0.8"
 brotli = "7"
 flate2 = "1"
 log = "0.4"

@@ -24,16 +24,22 @@ DanmakuKit/
 │   ├── data/laplace-events.json
 │   ├── src/
 │   │   ├── lib.rs
+│   │   ├── bili/            # 凭据、WBI 签名、buvid
+│   │   ├── models/          # B 站接口响应模型
+│   │   ├── emoticon.rs      # 表情元信息与聚合
+│   │   ├── events.rs        # 扩展事件解析器
+│   │   ├── flv_demux.rs     # FLV 解封装取 AAC 帧
 │   │   ├── live.rs
+│   │   ├── live_context.rs  # 直播间滚动上下文缓冲
 │   │   ├── message.rs
+│   │   ├── pb.rs
 │   │   ├── protocol.rs
-│   │   ├── events.rs
 │   │   ├── reference.rs
-│   │   ├── util.rs
-│   │   └── pb.rs
+│   │   └── util.rs
 │   └── tests/
 │       ├── event_dictionary.rs
 │       ├── event_parsers.rs
+│       ├── migrated_core.rs
 │       └── public_api.rs
 ├── docs/
 │   ├── calibration.md
@@ -92,6 +98,23 @@ npm run dictionary
 ```
 
 Rust 侧通过 `danmaku_kit::reference` 只读查询字典，例如 `event_type_of("Gift")`、`events_for_command("SEND_GIFT")`、`unimplemented_events()`。该模块只描述契约，不参与解析。
+
+## B 站接入工具
+
+除事件解析外，`danmaku-kit` 还包含从 DeskRadio 抽取的 B 站通用能力，供客户端与服务端共用：
+
+| 模块 | 内容 |
+| --- | --- |
+| `bili::credential` | Cookie 解析、`csrf()`、`cookie_header()`、发送前校验、匿名凭据 |
+| `bili::wbi` | WBI 签名（`mixin_key`、`sign_wbi`）、key 缓存与 URL 提取 |
+| `bili::buvid` | buvid3/buvid4 生成与补全 |
+| `bili`（根） | `APPKEY`、`APPSECRET`、`py_quote_plus`、`sign_params_sorted`、`unix_secs` |
+| `models` | 房间、视频、礼物、账号、直播流的响应模型（Serde camelCase） |
+| `live_context` | 弹幕/礼物/活动/字幕的环形缓冲，含去重、搜索、聚合与会话时长 |
+| `emoticon` | 表情元信息、纯 emoji 判定、表情弹幕聚合 |
+| `flv_demux` | FLV 解封装，提取 AAC 帧并补 ADTS 头 |
+
+这些都只依赖 `serde`/`md-5`/`rand`/`base64` 等轻量库，不含 Tauri、网络或原生依赖。
 
 
 ```sh
