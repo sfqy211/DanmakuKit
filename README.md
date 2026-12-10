@@ -29,6 +29,8 @@ DanmakuKit/
 │   │   ├── emoticon.rs      # 表情元信息与聚合
 │   │   ├── events.rs        # 扩展事件解析器
 │   │   ├── flv_demux.rs     # FLV 解封装取 AAC 帧
+│   │   ├── identity.rs      # 消息 ID 与指纹
+│   │   ├── timeline.rs      # 时间归一化与覆盖区间
 │   │   ├── live.rs
 │   │   ├── live_context.rs  # 直播间滚动上下文缓冲
 │   │   ├── message.rs
@@ -107,6 +109,28 @@ npm run dictionary
 
 Rust 侧通过 `danmaku_kit::reference` 只读查询字典，例如 `event_type_of("Gift")`、`events_for_command("SEND_GIFT")`、`unimplemented_events()`。该模块只描述契约，不参与解析。
 
+### 时间与事件标识契约
+
+跨端交互必须用同一套时间单位和同一套消息 ID：
+
+| 场景 | 单位 / 规则 | 入口 |
+| --- | --- | --- |
+| `DanmakuEvent::timestamp` | Unix **秒** | 解析器产出 |
+| 录制覆盖、归档事件 | Unix **毫秒** | `timeline::to_unix_millis` / `secs_to_millis` |
+| 覆盖区间 | 半开 `[start_ms, end_ms)` | `timeline::Interval` |
+| 区间并集 | 排序后合并重叠与相邻 | `timeline::merge_intervals` |
+| 缺口 | 观察窗口 − 覆盖并集 | `timeline::gaps_in_window` |
+| 心跳证据 | 间隔 ≤ 65s 才计入覆盖 | `timeline::CoverageTracker` |
+| 消息 ID | 原生 ID 优先，否则指纹 | `identity::message_id` |
+| 指纹 | `(schema, room, ts_ms, author, text)` 的 SHA-256 | `identity::fingerprint_payload` |
+| 去重 | 同 ID 同内容丢弃，不同内容冲突 | `identity::DedupWindow` |
+
+`to_unix_millis` 按数量级识别秒 / 毫秒 / 微秒 / 纳秒，超出 2009–9999 年范围返回 `None`。指纹 schema 为 `danmaku-v1`，参与字段或顺序变化时必须升版本，否则同一场次新旧节点生成的 ID 不一致。
+
+前端的 `@danmaku-kit/ui/display` 提供固定上海时区的 `formatArchiveDay` / `formatArchiveTime` / `formatArchiveDateTime`，归档按开播日期分组时使用，与观众本地时区无关。
+
+跨语言一致性由 `packages/ui/tests/contract-parity.test.mjs` 校验：同一输入下 TS 与 Rust 必须得到逐字节相同的消息 ID 和毫秒值。
+
 ### 前端事件契约
 
 `packages/ui/src/events.ts` 是同一份事件类型契约的 TypeScript 版本，供接收端使用：
@@ -140,6 +164,8 @@ npm run check:events
 | `live_context` | 弹幕/礼物/活动/字幕的环形缓冲，含去重、搜索、聚合与会话时长 |
 | `emoticon` | 表情元信息、纯 emoji 判定、表情弹幕聚合 |
 | `flv_demux` | FLV 解封装，提取 AAC 帧并补 ADTS 头 |
+| `timeline` | 时间单位归一化（秒/毫秒/微秒/纳秒 → 毫秒）、覆盖区间并集、缺口计算、心跳证据累积 |
+| `identity` | 事件消息 ID、原生 ID 内嵌规则、无 ID 时的指纹生成、去重窗口 |
 
 ### Feature 开关
 

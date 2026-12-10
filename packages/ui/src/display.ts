@@ -15,6 +15,45 @@ export function formatDateTime(ts?: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${formatTimestamp(ts, true)}`;
 }
 
+/** 归档场景固定使用的时区：B 站直播按北京时间归档，与观众本地时区无关。 */
+export const ARCHIVE_TIME_ZONE = "Asia/Shanghai";
+
+const ARCHIVE_DAY_FORMAT = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: ARCHIVE_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+const ARCHIVE_CLOCK_FORMAT = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: ARCHIVE_TIME_ZONE,
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/**
+ * Unix **毫秒** → 上海时区日期 `YYYY-MM-DD`。
+ *
+ * 归档按开播日期分组，必须固定时区：观众在东京还是洛杉矶都应看到同一天，
+ * 否则同一场直播会落到不同日期下。
+ */
+export function formatArchiveDay(ms: number): string {
+  return ARCHIVE_DAY_FORMAT.format(new Date(ms));
+}
+
+/** Unix **毫秒** → 上海时区时刻 `HH:MM:SS`。 */
+export function formatArchiveTime(ms: number, withSeconds = true): string {
+  const text = ARCHIVE_CLOCK_FORMAT.format(new Date(ms));
+  return withSeconds ? text : text.slice(0, 5);
+}
+
+/** Unix **毫秒** → 上海时区完整时间 `YYYY-MM-DD HH:MM:SS`。 */
+export function formatArchiveDateTime(ms: number): string {
+  return `${formatArchiveDay(ms)} ${formatArchiveTime(ms)}`;
+}
+
 /**
  * 解析 B 站弹幕气泡配色：`#AARRGGBB,#AARRGGBB,#AARRGGBB`（起始 / 结束 / 边框）。
  *

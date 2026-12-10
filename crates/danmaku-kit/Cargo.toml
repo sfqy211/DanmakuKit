@@ -15,7 +15,6 @@ bili-live = [
     "bili-api",
     "dep:indexmap",
     "dep:native-tls",
-    "dep:sha2",
     "dep:sha3",
     "dep:blake2",
 ]
@@ -61,7 +60,7 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"], 
 futures-util = { version = "0.3", optional = true }
 indexmap = { version = "2", features = ["serde"], optional = true }
 native-tls = { version = "0.2", optional = true }
-sha2 = { version = "0.10", optional = true }
+sha2 = "0.10"
 sha3 = { version = "0.10", optional = true }
 blake2 = { version = "0.10", optional = true }
 prost = { version = "0.14", optional = true }

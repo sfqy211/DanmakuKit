@@ -11,13 +11,18 @@
 //! - [`live_context`]：直播间滚动上下文缓冲
 //! - [`emoticon`]：表情元信息与纯表情判定
 //! - [`flv_demux`]：FLV 解封装取 AAC 帧
+//! - [`timeline`]：时间单位归一化、覆盖区间与缺口计算
+//! - [`identity`]：事件消息 ID、指纹生成与去重
 //!
-//! 消息时间统一为 Unix 秒，连接管理和事件分发由调用方负责。
+//! 消息时间：`DanmakuEvent::timestamp` 统一为 Unix 秒；跨端传输（录制覆盖、
+//! 归档事件）统一为 Unix 毫秒，用 [`timeline::to_unix_millis`] 转换。
+//! 连接管理和事件分发由调用方负责。
 
 pub mod bili;
 pub mod emoticon;
 pub mod events;
 pub mod flv_demux;
+pub mod identity;
 pub mod live;
 pub mod live_context;
 pub mod message;
@@ -27,9 +32,15 @@ pub mod protocol;
 pub mod reference;
 #[cfg(feature = "stream-proxy")]
 pub mod stream_proxy;
+pub mod timeline;
 pub mod util;
 
+pub use identity::{message_id, DedupEntry, DedupOutcome, DedupWindow};
 pub use live::{LiveStreamInfo, LiveStreamUrlInfo, RoomKeyframeInfo};
 pub use live_context::{LiveContext, TranscriptEntry};
 pub use message::{DanmakuEvent, EventExtra, Medal};
+pub use timeline::{
+    covered_millis, gaps_in_window, merge_intervals, secs_to_millis, to_unix_millis,
+    CoverageTracker, Interval,
+};
 pub use util::{generate_anon_uid, is_anon_uid, resolve_uid};
