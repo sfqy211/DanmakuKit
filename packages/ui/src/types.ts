@@ -168,7 +168,7 @@ export interface DanmakuMessage {
   muteLength?: number;
   /** 禁言操作者：1 房管，2 主播（`userBlock`） */
   operator?: number;
-  /** 禁言到期时间（Unix 毫秒）（`userBlock`） */
+  /** 禁言到期时间（Unix 秒）（`userBlock`） */
   blockExpired?: number;
   validPeriod?: string;
 

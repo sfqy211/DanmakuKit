@@ -225,8 +225,8 @@ pub fn parse_user_block(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         .get("operator")
         .and_then(value_as_u64)
         .map(|value| value as u32);
-    // 上游把秒级 block_expired 转成毫秒；本地契约统一存毫秒以便前端直接比较
-    event.extra.block_expired = block_expired.map(|seconds| seconds * 1000);
+    // 契约内所有事件时间统一为 Unix 秒，这里不做毫秒转换
+    event.extra.block_expired = block_expired;
     event.extra.valid_period = data
         .get("vaild_period")
         .and_then(Value::as_str)

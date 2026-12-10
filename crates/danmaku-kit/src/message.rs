@@ -220,7 +220,7 @@ pub struct EventExtra {
     /// 禁言操作者：1 房管，2 主播
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<u32>,
-    /// 禁言到期时间（Unix 毫秒）
+    /// 禁言到期时间（Unix 秒）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_expired: Option<u64>,
     /// 禁言时长的人类可读文本

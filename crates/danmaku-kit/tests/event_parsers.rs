@@ -97,8 +97,8 @@ fn user_block_keeps_operator_and_expiry_in_millis() {
     assert_eq!(event.event_type, "userBlock");
     assert_eq!(event.uid, 42);
     assert_eq!(event.extra.operator, Some(2));
-    // 上游把秒级 block_expired 归一成毫秒
-    assert_eq!(event.extra.block_expired, Some(60_000));
+    // 禁言到期时间与事件内其他时间字段一样，保持 Unix 秒
+    assert_eq!(event.extra.block_expired, Some(60));
     assert_eq!(event.extra.valid_period.as_deref(), Some("1 分钟"));
 }
 
