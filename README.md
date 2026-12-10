@@ -199,9 +199,50 @@ npm pack --workspace @danmaku-kit/ui --dry-run
 
 ## 应用引用
 
-桌面应用在 `DeskRadio/src-tauri/Cargo.toml` 中使用本仓库的固定 Git 修订，具体提交以客户端配置及 `Cargo.lock` 为准。Cargo 会获取该修订中的 `danmaku-kit` 包。LiveLoom 服务端与 LiveLoom Recorder 也通过同一 crate 接入；其他 Rust 应用可使用 Git dependency 的 `git` 与 `rev`。
+### 发布与升级
 
-本地联调时将两个仓库放在同级目录。从客户端的 `src-tauri/` 运行以下 PowerShell 命令，让 Cargo 使用本地公共源码，并将联调锁文件保存在被忽略的构建目录中。该锁文件配置需要 Cargo 1.97 及以上版本。
+两个包发布到公共仓库：
+
+| 包 | 注册表 | 安装 |
+| --- | --- | --- |
+| `danmaku-kit` | crates.io | `cargo add danmaku-kit --features full` |
+| `@danmaku-kit/ui` | npm | `npm install @danmaku-kit/ui` |
+
+API 尚未稳定，消费方**用精确版本锁定**，不写 `^`：
+
+```toml
+# DeskRadio / LiveLoom Recorder 的 Cargo.toml
+danmaku-kit = { version = "=0.1.0", features = ["full"] }
+```
+
+```json
+// DeskRadio 的 package.json
+"@danmaku-kit/ui": "0.1.0"
+```
+
+升级时只改版本号，然后：
+
+```sh
+cargo update -p danmaku-kit --precise 0.1.1
+npm install @danmaku-kit/ui@0.1.1
+```
+
+发布新版本：
+
+```sh
+./scripts/publish.sh --version 0.1.1          # 真正发布
+./scripts/publish.sh --version 0.1.1 --dry-run # 只校验不发布
+```
+
+脚本会：检查工作区与登录状态 → 改两个包版本 → 跑全部测试 → `cargo package` 与 `npm pack` 预演 → 发布 → 提交版本号并打 tag。
+
+首次使用前需要 `cargo login` 与 `npm login`（npm 账号需拥有 `@danmaku-kit` scope）。
+
+### 本地联调
+
+需要同时改公共库和客户端时，用 Cargo 的 `patch` 指向本地源码，避免发布中间版本：
+
+将两个仓库放在同级目录。从客户端的 `src-tauri/` 运行以下 PowerShell 命令，让 Cargo 使用本地公共源码，并将联调锁文件保存在被忽略的构建目录中。该锁文件配置需要 Cargo 1.97 及以上版本。
 
 ```powershell
 New-Item -ItemType Directory -Force 'target/local-core' | Out-Null
@@ -211,7 +252,7 @@ cargo check `
   --config "resolver.lockfile-path='target/local-core/Cargo.lock'"
 ```
 
-同样的两个 `--config` 参数可用于 `cargo test --lib`。日常直接执行 Cargo 命令时会使用客户端固定的远程修订。
+同样的两个 `--config` 参数可用于 `cargo test --lib`。日常直接执行 Cargo 命令时会使用 crates.io 上的已发布版本。
 
 ### Rust API
 

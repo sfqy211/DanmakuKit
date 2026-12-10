@@ -4,7 +4,13 @@ version = "0.1.0"
 edition = "2021"
 description = "可供桌面与服务端复用的弹幕事件模型与 Bilibili 协议解析"
 repository = "https://github.com/sfqy211/DanmakuKit"
-license-file = "../../LICENSE"
+homepage = "https://github.com/sfqy211/DanmakuKit"
+documentation = "https://github.com/sfqy211/DanmakuKit#readme"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+keywords = ["bilibili", "danmaku", "live", "websocket", "events"]
+categories = ["network-programming", "parser-implementations"]
+rust-version = "1.75"
 
 [features]
 default = []
