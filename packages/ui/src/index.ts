@@ -1,3 +1,4 @@
+export * from "./events.js";
 export * from "./types.js";
 export * from "./image.js";
 export * from "./live-frame.js";

@@ -49,13 +49,16 @@ DanmakuKit/
 │       ├── README.md
 │       ├── bilibili-internal.d.ts
 │       └── laplace-event-types.md
-├── scripts/build-event-dictionary.mjs
+├── scripts/
+│   ├── build-event-dictionary.mjs
+│   └── check-ui-events.mjs
 ├── packages/ui/
 │   ├── package.json
 │   ├── tsconfig.json
 │   ├── scripts/copy-styles.mjs
 │   └── src/
 │       ├── index.ts
+│       ├── events.ts
 │       ├── DanmakuMessageItem.tsx
 │       ├── InlineEmotText.tsx
 │       ├── MedalBadge.tsx
@@ -103,6 +106,25 @@ npm run dictionary
 ```
 
 Rust 侧通过 `danmaku_kit::reference` 只读查询字典，例如 `event_type_of("Gift")`、`events_for_command("SEND_GIFT")`、`unimplemented_events()`。该模块只描述契约，不参与解析。
+
+### 前端事件契约
+
+`packages/ui/src/events.ts` 是同一份事件类型契约的 TypeScript 版本，供接收端使用：
+
+- `DanmakuEventType`：与 `DanmakuEvent::event_type` 一一对应的 33 个类型
+- `EVENT_KINDS`：运行时枚举
+- `eventCategory(type)`：`chat` / `gift` / `activity` 三类，对应弹幕栏、礼物栏、活动栏
+- `isGiftEvent`、`isActivityEvent`、`isSessionMarker`、`isBlockable`、`isSuperChat`
+- `isDanmakuEventType`：运行时收窄
+
+`DanmakuMessage` 上同时补齐了 Rust 侧 `EventExtra` 的各事件专属字段（`scIds`、`mods`、`rewardName`、`rankType` 等），前端消费新事件时不需要再自定义类型。
+
+前端类型与 Rust 字典的一致性由 `npm run check:events` 校验，`npm run dictionary` 会顺带执行：Rust 侧新增事件而前端漏改时直接报错。
+
+```sh
+npm run check:events
+# events.ts 与 Rust 字典一致：33 个事件类型
+```
 
 ## B 站接入工具
 

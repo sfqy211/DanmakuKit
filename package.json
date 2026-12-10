@@ -8,6 +8,7 @@
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces",
-    "dictionary": "node scripts/build-event-dictionary.mjs"
+    "dictionary": "node scripts/build-event-dictionary.mjs && node scripts/check-ui-events.mjs",
+    "check:events": "node scripts/check-ui-events.mjs"
   }
 }
