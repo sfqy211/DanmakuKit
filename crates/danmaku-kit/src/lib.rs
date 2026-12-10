@@ -25,6 +25,8 @@ pub mod models;
 mod pb;
 pub mod protocol;
 pub mod reference;
+#[cfg(feature = "stream-proxy")]
+pub mod stream_proxy;
 pub mod util;
 
 pub use live::{LiveStreamInfo, LiveStreamUrlInfo, RoomKeyframeInfo};

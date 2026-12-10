@@ -43,3 +43,15 @@ BiliDanmu 原 README 的相关声明原样保留如下。
 `models/settings.rs` 与 `locale.rs` 属于客户端配置，依赖 Tauri，未抽取。
 
 [DeskRadio](https://github.com/sfqy211/DeskRadio)
+
+### 第二批抽取（B 站接口层）
+
+`crates/danmaku-kit/src/bili/api.rs`（`BiliApiClient`）、`heartbeat.rs`、`room_sample.rs`、`video_danmaku.rs` 与 `src/stream_proxy.rs` 同样从 DeskRadio 抽取，保留原有的请求路径、参数签名与响应解析逻辑。
+
+按依赖强度拆成 Cargo feature（`bili-api` / `bili-live` / `bili-ws` / `stream-proxy` / `video-danmaku`），默认不引入 `reqwest`、`hyper`、`native-tls` 等重量级依赖。
+
+抽取时做的调整：
+- `select_best_danmu_host` 从 `ws_client.rs` 移到 `bili/ws.rs`，去掉对 mock 分支的依赖
+- `PipelineMessage` 原本定义在 `stt/pipeline.rs`，现由 `stream_proxy` 自行声明，避免共享内核依赖 STT 原生库
+- `api.rs` 中的 `danmaku_kit::` 自引用改为 `crate::`
+- 未迁移 `bili/ws_client.rs` 与 `bili/mock.rs`：前者含 Tauri 的 AppHandle/事件分发，后者是客户端专用调试设施

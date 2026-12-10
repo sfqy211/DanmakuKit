@@ -1,11 +1,24 @@
-//! B 站接口鉴权与签名工具。
+//! B 站接口鉴权、签名与客户端工具。
 //!
-//! 从 DeskRadio 的 `src-tauri/src/bili/` 抽取，供客户端与服务端复用：
-//! Cookie 凭据解析、WBI 签名、buvid 生成。全部为纯函数，不依赖 Tauri 或网络。
+//! 从 DeskRadio 的 `src-tauri/src/bili/` 抽取，供客户端与服务端复用。
+//!
+//! - 基础模块（凭据、WBI、buvid、主机探测）始终可用
+//! - 需要网络的能力按 feature 门控：`bili-api`、`bili-live`、`bili-ws`
 
 pub mod buvid;
 pub mod credential;
 pub mod wbi;
+
+#[cfg(feature = "bili-api")]
+pub mod api;
+#[cfg(feature = "bili-live")]
+pub mod heartbeat;
+#[cfg(feature = "bili-ws")]
+pub mod room_sample;
+#[cfg(feature = "bili-ws")]
+pub mod ws;
+#[cfg(feature = "video-danmaku")]
+pub mod video_danmaku;
 
 /// Bilibili Android app key
 pub const APPKEY: &str = "4409e2ce8ffd12b8";

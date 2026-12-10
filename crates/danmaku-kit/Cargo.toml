@@ -6,6 +6,40 @@ description = "可供桌面与服务端复用的弹幕事件模型与 Bilibili �
 repository = "https://github.com/sfqy211/DanmakuKit"
 license-file = "../../LICENSE"
 
+[features]
+default = []
+# B 站 HTTP 接口客户端（房间、视频、字幕、评论、收藏、礼物、发弹幕）
+bili-api = ["dep:reqwest", "dep:regex", "dep:tokio", "dep:url", "dep:chrono"]
+# 直播心跳：发的是 HTTP 请求，因此依赖 bili-api 的运行时
+bili-live = [
+    "bili-api",
+    "dep:indexmap",
+    "dep:native-tls",
+    "dep:sha2",
+    "dep:sha3",
+    "dep:blake2",
+]
+# 弹幕 WebSocket 短采样与主机探测：建连前要拉取弹幕服务器信息
+bili-ws = [
+    "bili-api",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:futures-util",
+]
+# 本地 HTTP 流代理（音频/视频/直播三路）：用 reqwest 拉 CDN 流再转给本地客户端
+stream-proxy = [
+    "dep:reqwest",
+    "dep:tokio",
+    "dep:futures-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http-body-util",
+]
+# 视频弹幕 protobuf 分段：复用 api 的鉴权与签名
+video-danmaku = ["bili-api", "dep:prost"]
+# 一次性启用全部可选能力
+full = ["bili-api", "bili-live", "bili-ws", "stream-proxy", "video-danmaku"]
+
 [dependencies]
 base64 = "0.22"
 md-5 = "0.10"
@@ -16,3 +50,21 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
+
+# 以下依赖只在对应 feature 启用时参与构建
+reqwest = { version = "0.13", features = ["rustls", "json", "stream", "query", "form"], optional = true }
+regex = { version = "1", optional = true }
+url = { version = "2.5", optional = true }
+chrono = { version = "0.4", optional = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"], optional = true }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"], optional = true }
+futures-util = { version = "0.3", optional = true }
+indexmap = { version = "2", features = ["serde"], optional = true }
+native-tls = { version = "0.2", optional = true }
+sha2 = { version = "0.10", optional = true }
+sha3 = { version = "0.10", optional = true }
+blake2 = { version = "0.10", optional = true }
+prost = { version = "0.14", optional = true }
+hyper = { version = "1", features = ["http1", "server"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "server-auto"], optional = true }
+http-body-util = { version = "0.1", optional = true }

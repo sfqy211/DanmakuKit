@@ -24,7 +24,7 @@ DanmakuKit/
 │   ├── data/laplace-events.json
 │   ├── src/
 │   │   ├── lib.rs
-│   │   ├── bili/            # 凭据、WBI 签名、buvid
+│   │   ├── bili/            # 凭据、WBI、buvid、HTTP 客户端、心跳、采样、主机探测
 │   │   ├── models/          # B 站接口响应模型
 │   │   ├── emoticon.rs      # 表情元信息与聚合
 │   │   ├── events.rs        # 扩展事件解析器
@@ -35,10 +35,12 @@ DanmakuKit/
 │   │   ├── pb.rs
 │   │   ├── protocol.rs
 │   │   ├── reference.rs
+│   │   ├── stream_proxy.rs  # 本地 HTTP 流代理
 │   │   └── util.rs
 │   └── tests/
 │       ├── event_dictionary.rs
 │       ├── event_parsers.rs
+│       ├── migrated_api.rs
 │       ├── migrated_core.rs
 │       └── public_api.rs
 ├── docs/
@@ -81,6 +83,9 @@ npm test
 cargo check --workspace --locked
 cargo build --workspace --locked
 cargo test --workspace --locked
+# 可选能力需要显式启用 feature
+cargo check -p danmaku-kit --features full
+cargo test -p danmaku-kit --features full
 ```
 
 前端构建输出位于 `packages/ui/dist/`，包含 JS、类型声明、独立 CSS 与许可文本。包使用 ESM，React 19 与 React DOM 19 作为 peer dependency，由调用方提供。`npm test` 使用 Node 内置测试运行器验证金额、配色、表情、图片适配和条目显示契约。Rust 构建输出位于根目录 `target/`。
@@ -114,7 +119,28 @@ Rust 侧通过 `danmaku_kit::reference` 只读查询字典，例如 `event_type_
 | `emoticon` | 表情元信息、纯 emoji 判定、表情弹幕聚合 |
 | `flv_demux` | FLV 解封装，提取 AAC 帧并补 ADTS 头 |
 
-这些都只依赖 `serde`/`md-5`/`rand`/`base64` 等轻量库，不含 Tauri、网络或原生依赖。
+### Feature 开关
+
+基础模块始终编译；涉及网络与较重依赖的能力按 feature 门控，默认不引入：
+
+| Feature | 内容 | 依赖 |
+| --- | --- | --- |
+| （默认） | 事件模型与解析、`bili` 凭据/WBI/buvid、`models`、`live_context`、`emoticon`、`flv_demux` | `serde`、`md-5`、`rand`、`base64` |
+| `bili-api` | `BiliApiClient`：房间、视频、字幕、评论、收藏、礼物、发弹幕、点赞等 35 个接口 | `reqwest`、`regex`、`url`、`chrono` |
+| `bili-live` | 直播心跳（Web + 移动端，含固定哈希链签名） | `indexmap`、`native-tls`、`sha2`、`sha3`、`blake2` |
+| `bili-ws` | 弹幕主机并发探测与一次性只读采样连接 | `tokio-tungstenite`、`futures-util` |
+| `stream-proxy` | 本地 HTTP 流代理（音频 / 点播 / 直播三路，可按需转发给 STT） | `hyper`、`hyper-util`、`http-body-util` |
+| `video-danmaku` | 视频弹幕 protobuf 分段解码 | `prost` |
+| `full` | 以上全部 | — |
+
+```toml
+# 只要事件解析
+danmaku-kit = { git = "https://github.com/sfqy211/DanmakuKit.git" }
+# 需要 B 站接口
+danmaku-kit = { git = "...", features = ["bili-api"] }
+```
+
+这些模块都不依赖 Tauri；应用层能力（窗口、IPC、数据库）仍由各消费方承接。
 
 
 ```sh
