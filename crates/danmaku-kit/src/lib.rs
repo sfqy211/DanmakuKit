@@ -18,6 +18,7 @@
 //! 归档事件）统一为 Unix 毫秒，用 [`timeline::to_unix_millis`] 转换。
 //! 连接管理和事件分发由调用方负责。
 
+pub mod archive;
 pub mod bili;
 pub mod emoticon;
 pub mod events;
@@ -32,6 +33,7 @@ pub mod protocol;
 pub mod reference;
 #[cfg(feature = "stream-proxy")]
 pub mod stream_proxy;
+pub mod time;
 pub mod timeline;
 pub mod util;
 
@@ -39,6 +41,8 @@ pub use identity::{message_id, DedupEntry, DedupOutcome, DedupWindow};
 pub use live::{LiveStreamInfo, LiveStreamUrlInfo, RoomKeyframeInfo};
 pub use live_context::{LiveContext, TranscriptEntry};
 pub use message::{DanmakuEvent, EventExtra, Medal};
+pub use archive::{is_server_timed, is_snapshot, SERVER_TIMED_EVENTS, SNAPSHOT_EVENTS};
+pub use time::{borrow_time, TimeSource, TimedEvent};
 pub use timeline::{
     covered_millis, gaps_in_window, merge_intervals, secs_to_millis, to_unix_millis,
     CoverageTracker, Interval,

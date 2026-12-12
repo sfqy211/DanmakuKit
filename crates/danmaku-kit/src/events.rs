@@ -157,6 +157,9 @@ pub fn parse_room_name_update(command: &Value, room_id: u64) -> Option<DanmakuEv
         .get("parent_area_name")
         .and_then(Value::as_str)
         .map(str::to_string);
+    // area_id 用于判断「分区是否真的变了」：名称可能重复，ID 不会。
+    event.extra.area_id = data.get("area_id").and_then(value_as_u64);
+    event.extra.parent_area_id = data.get("parent_area_id").and_then(value_as_u64);
     Some(event)
 }
 
@@ -260,6 +263,51 @@ fn parse_simple_room_message(
         timestamp,
     );
     event.content = content.to_string();
+    Some(event)
+}
+
+/// `CUT_OFF_V2`：直播被切断（现代版本）。
+///
+/// 相比老的 `CUT_OFF`（只有 `msg` 和 `roomid`），V2 带 `data.timestamp`
+/// （服务端 Unix 秒）与结构化的处罚原因，因此归档只认 V2。
+pub fn parse_live_cutoff_v2(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
+    let data = command.get("data")?;
+    let timestamp = data
+        .get("timestamp")
+        .and_then(value_as_u64)
+        .map(to_unix_seconds)
+        .filter(|value| *value > 0)?;
+
+    // 正文在 cut_off_data.cut_off_message_list[*]，取「违规原因」那条作内容。
+    let messages = data
+        .get("cut_off_data")
+        .and_then(|d| d.get("cut_off_message_list"))
+        .and_then(Value::as_array);
+    let reason = messages
+        .and_then(|list| {
+            list.iter()
+                .find(|item| {
+                    item.get("label").and_then(Value::as_str) == Some("违规原因")
+                })
+                .and_then(|item| item.get("content"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            messages.and_then(|list| {
+                list.first()
+                    .and_then(|item| item.get("content"))
+                    .and_then(Value::as_str)
+            })
+        })
+        .unwrap_or("直播被切断");
+
+    let mut event = base(
+        "liveCutoff",
+        format!("live-cutoff-{room_id}-{timestamp}"),
+        room_id,
+        timestamp,
+    );
+    event.content = reason.to_string();
     Some(event)
 }
 

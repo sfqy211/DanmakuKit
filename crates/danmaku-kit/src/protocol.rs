@@ -1,4 +1,5 @@
 use crate::message::{DanmakuEvent, EventExtra, Medal};
+use crate::time::{TimeSource, TimedEvent};
 use brotli::Decompressor;
 use flate2::read::ZlibDecoder;
 use serde_json::Value;
@@ -187,6 +188,8 @@ pub fn parse_danmaku_command(command: &Value, room_id: u64) -> Option<DanmakuEve
         "ROOM_BLOCK_MSG" => crate::events::parse_user_block(command, room_id),
         "WARNING" => crate::events::parse_live_warning(command, room_id),
         "CUT_OFF" => crate::events::parse_live_cutoff(command, room_id),
+        // CUT_OFF_V2 带 data.timestamp（服务端 Unix 秒），比老 CUT_OFF 可靠
+        "CUT_OFF_V2" => crate::events::parse_live_cutoff_v2(command, room_id),
         "SYSTEM_MSG" => crate::events::parse_system_msg(command, room_id),
         "COMMON_NOTICE_DANMAKU" => crate::events::parse_notice(command, room_id),
         "ENTRY_EFFECT" => crate::events::parse_entry_effect(command, room_id),
@@ -225,8 +228,16 @@ pub fn parse_danmaku_command(command: &Value, room_id: u64) -> Option<DanmakuEve
     }
 }
 
-/// 开播/下播标记：LIVE 根级携带 live_time（unix 秒）；PREPARING 无 live_time，
-/// 用 send_time（服务器发送时间，unix 毫秒）兜底
+/// 开播/下播标记的解析结果，带时间来源。
+pub struct LiveStatusParse {
+    pub event: DanmakuEvent,
+    pub source: TimeSource,
+}
+
+/// 开播/下播标记：`LIVE` 根级带 `live_time`（unix 秒）；`PREPARING` 的官方类型
+/// 定义只写了 `cmd`/`roomid`，但实际下发的报文还带 `send_time`（服务端发送时间，
+/// unix 毫秒）。两者都可能缺失，此时退回本机时钟并标记为不可归档。
+///
 /// 开播/下播系统行构造（ws_client 处理 STOP_LIVE_ROOM_LIST 时复用）
 pub fn parse_live_status(
     command: &Value,
@@ -234,24 +245,44 @@ pub fn parse_live_status(
     event_type: &str,
     content: &str,
 ) -> Option<DanmakuEvent> {
-    let timestamp = match event_type {
+    parse_live_status_timed(command, room_id, event_type, content).map(|parsed| parsed.event)
+}
+
+/// 同 [`parse_live_status`]，但把时间来源一并返回。
+///
+/// 归档路径必须用这个版本：`PREPARING` 缺 `send_time` 时不能拿本机时钟冒充
+/// 服务端时间——各节点时区与时钟同步都不可控，多节点会得到不同时间。
+pub fn parse_live_status_timed(
+    command: &Value,
+    room_id: u64,
+    event_type: &str,
+    content: &str,
+) -> Option<LiveStatusParse> {
+    let (timestamp, source) = match event_type {
         // 文档规定 live_time 在根级（unix 秒）；过一遍归一化是幂等的，防上游改单位
-        "live" => command
+        "live" => match command
             .get("live_time")
             .and_then(value_as_u64)
             .map(to_unix_seconds)
             .filter(|value| *value > 0)
-            .unwrap_or_else(system_unix_now),
+        {
+            Some(ts) => (ts, TimeSource::Server),
+            None => (system_unix_now(), TimeSource::LocalFallback),
+        },
         // send_time 是服务器发送时间，按毫秒下发
-        _ => command
+        _ => match command
             .get("send_time")
             .and_then(value_as_u64)
             .map(to_unix_seconds)
             .filter(|value| *value > 0)
-            .unwrap_or_else(system_unix_now),
+        {
+            Some(ts) => (ts, TimeSource::Server),
+            None => (system_unix_now(), TimeSource::LocalFallback),
+        },
     };
 
-    Some(DanmakuEvent {
+    Some(LiveStatusParse {
+        event: DanmakuEvent {
         // 用 {type}-{room}-{timestamp} 生成：同一场开播事件在各节点上会得到
         // 相同 id，云端才能去重。不再拼接本机纳秒。
         id: format!("{event_type}-{room_id}-{timestamp}"),
@@ -283,7 +314,9 @@ pub fn parse_live_status(
         reply_username: None,
         contribution_rank: None,
         bubble_color: None,
-        extra: EventExtra::default(),
+            extra: EventExtra::default(),
+        },
+        source,
     })
 }
 
@@ -659,6 +692,20 @@ fn parse_gift_extra(data: &Value) -> EventExtra {
 
 /// 解析一条命令 → 事件列表。绝大多数命令产出 0 或 1 条事件；
 /// SEND_GIFT_V2 一条消息可携带多件礼物，逐件产出。
+/// 解析并标注时间来源，只返回可归档的事件。
+///
+/// 这是 Recorder → API 这条链路的唯一入口。与 [`parse_danmaku_events`] 的区别：
+///
+/// 1. 只保留 [`crate::archive::SERVER_TIMED_EVENTS`] 里的事件类型；
+/// 2. 每条结果带 [`TimeSource`]，缺服务端时间的标为 `LocalFallback`，
+///    由调用方决定借用邻近时间（见 [`crate::time::borrow_time`]）还是丢弃。
+///
+/// 客户端展示仍用 [`parse_danmaku_events`]，那里允许本机兜底，否则缺时间的
+/// 消息会直接从界面上消失。
+pub fn parse_timed_events(command: &Value, room_id: u64) -> Vec<TimedEvent> {
+    crate::archive::timed_events_for(command, room_id)
+}
+
 pub fn parse_danmaku_events(command: &Value, room_id: u64) -> Vec<DanmakuEvent> {
     if command.get("cmd").and_then(Value::as_str) == Some("SEND_GIFT_V2") {
         return parse_gift_message_v2(command, room_id);

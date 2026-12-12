@@ -1,6 +1,6 @@
 [package]
 name = "danmaku-kit"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "可供桌面与服务端复用的弹幕事件模型与 Bilibili 协议解析"
 repository = "https://github.com/sfqy211/DanmakuKit"

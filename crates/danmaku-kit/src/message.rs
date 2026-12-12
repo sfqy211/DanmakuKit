@@ -201,6 +201,12 @@ pub struct EventExtra {
     pub area: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_area: Option<String>,
+    /// 二级分区 ID（`ROOM_CHANGE.area_id`）。名称可能重名，ID 不会。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_id: Option<u64>,
+    /// 一级分区 ID（`ROOM_CHANGE.parent_area_id`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_area_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watched: Option<u64>,
     /// 在线观众数（`ONLINE_RANK_COUNT.online_count`）
