@@ -13,6 +13,8 @@ pub mod wbi;
 pub mod api;
 #[cfg(feature = "bili-live")]
 pub mod heartbeat;
+#[cfg(feature = "bili-api")]
+pub mod login;
 #[cfg(feature = "bili-ws")]
 pub mod room_sample;
 #[cfg(feature = "video-danmaku")]

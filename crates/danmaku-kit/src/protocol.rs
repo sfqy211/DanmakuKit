@@ -240,21 +240,21 @@ pub fn parse_live_status(
             .get("live_time")
             .and_then(value_as_u64)
             .map(to_unix_seconds)
+            .filter(|value| *value > 0)
             .unwrap_or_else(system_unix_now),
         // send_time 是服务器发送时间，按毫秒下发
         _ => command
             .get("send_time")
             .and_then(value_as_u64)
             .map(to_unix_seconds)
+            .filter(|value| *value > 0)
             .unwrap_or_else(system_unix_now),
     };
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.subsec_nanos())
-        .unwrap_or(0);
 
     Some(DanmakuEvent {
-        id: format!("{event_type}-{room_id}-{timestamp}-{nanos}"),
+        // 用 {type}-{room}-{timestamp} 生成：同一场开播事件在各节点上会得到
+        // 相同 id，云端才能去重。不再拼接本机纳秒。
+        id: format!("{event_type}-{room_id}-{timestamp}"),
         room_id,
         event_type: event_type.to_string(),
         username: String::new(),
@@ -343,11 +343,30 @@ fn parse_text_danmaku(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         0 => system_unix_now(),
         seconds => seconds,
     };
-    let id = basic
-        .get(5)
-        .and_then(value_as_u64)
-        .unwrap_or(raw_timestamp)
-        .to_string();
+    // 解析 extra 字段（包含 id_str、@回复、表情等信息）。
+    // 放在 id 生成之前：真实弹幕 id 在 extra.id_str 里，而 basic[5] 并非 dmid。
+    let extra: Option<Value> = basic
+        .get(15)
+        .and_then(|value| value.get("extra"))
+        .and_then(Value::as_str)
+        .and_then(|value| serde_json::from_str::<Value>(value).ok());
+    // 真实弹幕唯一 id。`info[0][5]` 在抓包里是 `unknown`，同一个值会被多条
+    // 不同弹幕复用（实测 30 秒内撞车 8 次），不能当 id；`extra.id_str` 才是
+    // B 站下发的 dmid，登录连接必给。两者都缺时退化为毫秒时间戳。
+    let id = extra
+        .as_ref()
+        .and_then(|e| e.get("id_str"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            basic
+                .get(5)
+                .and_then(value_as_u64)
+                .filter(|value| *value > 0)
+                .map(|value| value.to_string())
+        })
+        .unwrap_or_else(|| raw_timestamp.to_string());
     let color = basic.get(3).and_then(value_as_u64).unwrap_or(16_777_215) as u32;
     let dm_type = basic.get(12).and_then(value_as_u64).unwrap_or(0) as u8;
     let is_admin = user_info.get(2).and_then(value_as_u64).unwrap_or(0) == 1;
@@ -368,13 +387,6 @@ fn parse_text_danmaku(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(ToString::to_string);
-
-    // 解析 extra 字段（包含 @回复、表情等信息）
-    let extra: Option<Value> = basic
-        .get(15)
-        .and_then(|value| value.get("extra"))
-        .and_then(Value::as_str)
-        .and_then(|value| serde_json::from_str::<Value>(value).ok());
 
     // 优先从 v2 格式解析勋章（basic[15].user.medal），fallback 到旧数组格式（info[3]）
     let medal = user_v2
@@ -912,6 +924,7 @@ fn parse_interact_word_v2(command: &Value, room_id: u64) -> Option<DanmakuEvent>
     let mut uname = String::new();
     let mut msg_type: u64 = 1;
     let mut timestamp: u64 = 0;
+    let mut timestamp_ms: u64 = 0;
     let mut guard_level: u8 = 0;
     let mut medal = None;
 
@@ -959,6 +972,16 @@ fn parse_interact_word_v2(command: &Value, room_id: u64) -> Option<DanmakuEvent>
                     break;
                 }
             }
+            8 => {
+                // timestamp_ms：毫秒时间戳，跨节点稳定，用于生成唯一 id
+                if wire_type == 0 {
+                    if let Some(v) = reader.read_varint() {
+                        timestamp_ms = v;
+                    }
+                } else if reader.skip_field(wire_type).is_none() {
+                    break;
+                }
+            }
             9 => {
                 // fans_medal_info 嵌套消息
                 if wire_type == 2 {
@@ -982,9 +1005,16 @@ fn parse_interact_word_v2(command: &Value, room_id: u64) -> Option<DanmakuEvent>
     if uname.is_empty() {
         return None;
     }
-    // INTERACT_WORD_V2 的 protobuf 里 timestamp(7) 是秒、timestamp_ms(8) 是毫秒；
-    // 本解析只读 field 7，仍统一过一遍单位，避免上游改字段号时静默出错
-    let timestamp = to_unix_seconds(timestamp);
+    // 秒级字段缺失时用毫秒字段兜底；两者都没有说明 payload 不完整，丢弃。
+    let timestamp = if timestamp > 0 {
+        to_unix_seconds(timestamp)
+    } else {
+        to_unix_seconds(timestamp_ms)
+    };
+    if timestamp == 0 {
+        log::warn!("INTERACT_WORD_V2 缺少时间戳，已忽略");
+        return None;
+    }
     if msg_type == 6 {
         return None;
     }
@@ -998,8 +1028,18 @@ fn parse_interact_word_v2(command: &Value, room_id: u64) -> Option<DanmakuEvent>
     }
     .to_string();
 
+    // 匿名连接下 B 站不下发 uid（用户名也被打码成 `0***`），此时只能用
+    // 毫秒时间戳区分同秒内的多条进场。有 uid 时保持原有格式。
+    let id = if uid > 0 {
+        format!("interact-{room_id}-{uid}-{timestamp}")
+    } else if timestamp_ms > 0 {
+        format!("interact-{room_id}-{timestamp_ms}")
+    } else {
+        format!("interact-{room_id}-{timestamp}")
+    };
+
     Some(DanmakuEvent {
-        id: format!("interact-{room_id}-{uid}-{timestamp}"),
+        id,
         room_id,
         event_type: "entry".to_string(),
         username: uname,
@@ -1326,7 +1366,17 @@ fn parse_like_info_v3_click(command: &Value, room_id: u64) -> Option<DanmakuEven
     let data = command.get("data")?;
     let uid = data.get("uid").and_then(value_as_u64).unwrap_or(0);
     let username = data.get("uname").and_then(Value::as_str)?.to_string();
-    let timestamp = to_unix_seconds(data.get("timestamp").and_then(value_as_u64).unwrap_or(0));
+    // `LIKE_INFO_V3_CLICK` 的 data 里通常没有时间字段，回退到根级 send_time
+    // （仅登录连接下发）。两者都没有时丢弃——时间未知的事件无法排进归档。
+    let timestamp = data
+        .get("timestamp")
+        .and_then(value_as_u64)
+        .or_else(|| command.get("send_time").and_then(value_as_u64))
+        .map(to_unix_seconds)
+        .unwrap_or(0);
+    if timestamp == 0 {
+        return None;
+    }
     let click_time = data.get("click_time").and_then(value_as_u64).unwrap_or(1) as u32;
 
     let content = data
@@ -1629,6 +1679,152 @@ mod tests {
         let events = parse_danmaku_events(&body, 999);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "preparing");
+    }
+
+    #[test]
+    fn live_event_id_is_stable_across_nodes() {
+        // 回归：id 曾拼接本机纳秒，导致两个节点录到同一场开播时得到不同 id。
+        let body = json!({ "cmd": "LIVE", "roomid": 999, "live_time": 1_700_000_000u64 });
+        let first = parse_danmaku_events(&body, 999);
+        let second = parse_danmaku_events(&body, 999);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "live-999-1700000000");
+        assert_eq!(first[0].id, second[0].id);
+    }
+
+    #[test]
+    fn danmaku_id_prefers_id_str_over_info_0_5() {
+        // 回归：`info[0][5]` 不是 dmid（协议文档标为 unknown）。实测 30 秒内
+        // 8 条不同用户、不同内容的弹幕共用了同一个 basic[5] 值，云端去重会
+        // 把它们当成同一条。真实唯一 id 在 `extra.id_str`。
+        let with_id_str = json!({
+            "cmd": "DANMU_MSG",
+            "info": [
+                [0, 1, 25, 16777215, 1_800_000_061_234i64, 1_797_085_107i64, 0, "",
+                 0, 0, 0, "", 0, {}, {},
+                 {"extra": "{\"id_str\":\"4524065ceff94df402e205ccdc6b1d571760\"}"}],
+                "？",
+                [12_300_143, "观众"]
+            ]
+        });
+        let events = parse_danmaku_events(&with_id_str, 999);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].id, "4524065ceff94df402e205ccdc6b1d571760",
+            "有 id_str 时必须用它"
+        );
+
+        // 没有 id_str 时回退到 basic[5]（旧行为），保证老数据仍能解析。
+        let without_id_str = json!({
+            "cmd": "DANMU_MSG",
+            "info": [
+                [0, 1, 25, 16777215, 1_800_000_061_234i64, 1_797_085_107i64, 0, "",
+                 0, 0, 0, "", 0, {}, {}],
+                "？",
+                [12_300_143, "观众"]
+            ]
+        });
+        let events = parse_danmaku_events(&without_id_str, 999);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "1797085107");
+    }
+
+    #[test]
+    fn interact_word_v2_without_uid_uses_millisecond_timestamp() {
+        // 真实匿名 payload：无字段 1（uid），字段 7 秒、字段 8 毫秒。
+        // 此前 id 用 uid（恒 0）+ 秒，同秒多条进场会撞车。
+        use base64::Engine;
+        fn varint(mut value: u64, out: &mut Vec<u8>) {
+            loop {
+                let byte = (value & 0x7f) as u8;
+                value >>= 7;
+                if value == 0 {
+                    out.push(byte);
+                    break;
+                }
+                out.push(byte | 0x80);
+            }
+        }
+        fn field_varint(field: u64, value: u64, out: &mut Vec<u8>) {
+            varint((field << 3) | 0, out);
+            varint(value, out);
+        }
+        fn field_bytes(field: u64, value: &[u8], out: &mut Vec<u8>) {
+            varint((field << 3) | 2, out);
+            varint(value.len() as u64, out);
+            out.extend_from_slice(value);
+        }
+
+        let mut pb = Vec::new();
+        field_bytes(2, "0***".as_bytes(), &mut pb); // uname（打码）
+        field_varint(5, 1, &mut pb); // msg_type = 进场
+        field_varint(6, 527_206, &mut pb); // room_id
+        field_varint(7, 1_797_061_886, &mut pb); // 秒
+        field_varint(8, 1_797_061_886_946, &mut pb); // 毫秒
+
+        let body = json!({
+            "cmd": "INTERACT_WORD_V2",
+            "data": { "pb": base64::engine::general_purpose::STANDARD.encode(&pb) }
+        });
+        let events = parse_danmaku_events(&body, 527_206);
+        assert_eq!(events.len(), 1, "应解析出一条进场事件");
+        let event = &events[0];
+        assert_eq!(event.event_type, "entry");
+        assert_eq!(event.uid, 0, "匿名 payload 没有 uid");
+        assert_eq!(event.timestamp, 1_797_061_886);
+        assert_eq!(
+            event.id, "interact-527206-1797061886946",
+            "无 uid 时用毫秒时间戳保证同秒内唯一"
+        );
+    }
+
+    #[test]
+    fn interact_word_v2_without_timestamp_is_dropped() {
+        // payload 连时间都没有时不能产出事件：归档里时间未知的记录无法排序。
+        use base64::Engine;
+        fn varint(mut value: u64, out: &mut Vec<u8>) {
+            loop {
+                let byte = (value & 0x7f) as u8;
+                value >>= 7;
+                if value == 0 {
+                    out.push(byte);
+                    break;
+                }
+                out.push(byte | 0x80);
+            }
+        }
+        let mut pb = Vec::new();
+        varint((2 << 3) | 2, &mut pb);
+        varint(4, &mut pb);
+        pb.extend_from_slice("0***".as_bytes());
+        varint((5 << 3) | 0, &mut pb);
+        varint(1, &mut pb);
+
+        let body = json!({
+            "cmd": "INTERACT_WORD_V2",
+            "data": { "pb": base64::engine::general_purpose::STANDARD.encode(&pb) }
+        });
+        assert!(parse_danmaku_events(&body, 527_206).is_empty());
+    }
+
+    #[test]
+    fn like_click_without_timestamp_is_dropped() {
+        // 回归：点赞事件的时间曾回退成 0 并上传，云端校验拒绝整个批次（422）。
+        let body = json!({
+            "cmd": "LIKE_INFO_V3_CLICK",
+            "data": { "uid": 1, "uname": "观众", "click_time": 1 }
+        });
+        assert!(parse_danmaku_events(&body, 527_206).is_empty());
+
+        // 根级 send_time 存在时（登录连接下发）仍应产出事件
+        let with_send_time = json!({
+            "cmd": "LIKE_INFO_V3_CLICK",
+            "send_time": 1_797_061_886_946u64,
+            "data": { "uid": 1, "uname": "观众", "click_time": 1 }
+        });
+        let events = parse_danmaku_events(&with_send_time, 527_206);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].timestamp, 1_797_061_886);
     }
 
     #[test]

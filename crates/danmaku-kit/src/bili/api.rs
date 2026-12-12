@@ -36,6 +36,30 @@ impl BiliApiClient {
         }
     }
 
+    /// 用内置 HTTP 客户端建实例。
+    ///
+    /// 调用方不必引入 `reqwest`：客户端版本由本 crate 固定，避免依赖图里出现
+    /// 两个 reqwest 版本导致 `Client` 类型不兼容。`user_agent` 用于区分调用方。
+    ///
+    /// 不跟随重定向：B 站接口都在固定域名下，跟随跳转只会把带 Cookie 的请求
+    /// 送到非预期地址。
+    pub fn with_defaults(
+        credential: Option<BiliCredential>,
+        user_agent: &str,
+    ) -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(user_agent)
+            .build()
+            .map_err(|error| format!("创建 HTTP 客户端失败: {error}"))?;
+        Ok(Self::new(
+            client,
+            credential,
+            Arc::new(Mutex::new(WbiKeyCache::default())),
+        ))
+    }
+
     /// 获取有效凭据（优先使用已登录凭据，否则使用匿名凭据）
     fn effective_credential(&self) -> &BiliCredential {
         self.credential
