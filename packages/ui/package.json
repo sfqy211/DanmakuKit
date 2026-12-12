@@ -1,6 +1,6 @@
 {
   "name": "@danmaku-kit/ui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "平台无关的 React 弹幕展示组件与显示规则",
   "license": "AGPL-3.0-or-later",
   "repository": {
