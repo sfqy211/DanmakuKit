@@ -6,6 +6,7 @@ import { InlineEmotText, isEmoticonOnlyContent } from "../dist/InlineEmotText.js
 import { MedalBadge } from "../dist/MedalBadge.js";
 import { DanmakuImage } from "../dist/image.js";
 import { formatDateTime, formatTimestamp, parseBubbleColor } from "../dist/display.js";
+import { resolveEmoticonIdentity } from "../dist/emoticon.js";
 import {
   DEFAULT_PRICE_COLORS,
   formatMessagePrice,
@@ -199,4 +200,47 @@ test("medal badges retain tier boundaries, unlit gray, and scale rounding", () =
     medal: { name: "粉丝", level: 61, isLight: 0 },
   }));
   assert.match(unlit, /background-color:#919298/);
+});
+
+test("行内表情的 snake_case 身份字段与 count 被归一化且不影响匹配", () => {
+  const emots = {
+    "[赞]": {
+      count: 1,
+      descript: "[赞]",
+      emoji: "[赞]",
+      emoticon_id: 218,
+      emoticon_unique: "emoji_218",
+      height: 20,
+      url: "http://i0.hdslb.com/bfs/live/a.png",
+      width: 20,
+    },
+  };
+  const images = [];
+  function CaptureImage(props) {
+    images.push(props);
+    return createElement("img", { src: props.src, alt: props.alt });
+  }
+  const markup = renderToStaticMarkup(createElement(InlineEmotText, {
+    content: "前[赞]后",
+    emots,
+    imageComponent: CaptureImage,
+  }));
+  assert.equal(images.length, 1);
+  assert.equal(images[0].alt, "[赞]");
+  assert.equal(images[0].style.width, 20);
+  assert.match(markup, /前<img[^>]+>后/);
+  // 纯表情行仍能被识别，「不显示」模式不会漏掉整条隐藏
+  assert.equal(isEmoticonOnlyContent("[赞]", emots), true);
+  assert.equal(isEmoticonOnlyContent("[赞]正文", emots), false);
+
+  // camelCase 与 snake_case 同时出现时以 camelCase 为准
+  assert.deepEqual(
+    resolveEmoticonIdentity({
+      emoticon_id: 1,
+      emoticonId: 2,
+      emoticon_unique: "old",
+      emoticonUnique: "new",
+    }),
+    { emoticonId: 2, emoticonUnique: "new" },
+  );
 });

@@ -5,6 +5,8 @@ import {
   formatArchiveDateTime,
   formatArchiveDay,
   formatArchiveTime,
+  formatDateTime,
+  formatTimestamp,
 } from "../dist/display.js";
 
 // 2024-08-18T11:06:40Z = 上海 2024-08-18 19:06:40
@@ -42,4 +44,48 @@ test("结果不受运行环境时区影响", () => {
   const offset = new Date(SAMPLE_MS).getTimezoneOffset();
   assert.equal(formatArchiveDay(SAMPLE_MS), "2024-08-18", `本机时区偏移 ${offset}`);
   assert.equal(formatArchiveTime(SAMPLE_MS), "19:06:40");
+});
+
+// 1_723_979_200 秒 = 2024-08-18T11:06:40Z
+const SAMPLE_SECONDS = SAMPLE_MS / 1000;
+
+test("formatTimestamp 的时区参数缺省仍按浏览器本地时区", () => {
+  // 既有桌面端调用方不带第三个参数，默认行为不能变
+  const local = new Date(SAMPLE_MS);
+  const pad = (value) => String(value).padStart(2, "0");
+  assert.equal(
+    formatTimestamp(SAMPLE_SECONDS, true),
+    `${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`,
+  );
+  assert.equal(
+    formatDateTime(SAMPLE_SECONDS),
+    `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())} ${formatTimestamp(SAMPLE_SECONDS, true)}`,
+  );
+});
+
+test("显式传入时区时固定该时区输出", () => {
+  assert.equal(formatTimestamp(SAMPLE_SECONDS, true, ARCHIVE_TIME_ZONE), "19:06:40");
+  assert.equal(formatTimestamp(SAMPLE_SECONDS, false, ARCHIVE_TIME_ZONE), "19:06");
+  assert.equal(formatDateTime(SAMPLE_SECONDS, ARCHIVE_TIME_ZONE), "2024-08-18 19:06:40");
+
+  assert.equal(formatTimestamp(SAMPLE_SECONDS, true, "UTC"), "11:06:40");
+  assert.equal(formatDateTime(SAMPLE_SECONDS, "UTC"), "2024-08-18 11:06:40");
+
+  // 8 月纽约是 EDT（UTC-4），不是标准时间的 -5
+  assert.equal(formatTimestamp(SAMPLE_SECONDS, true, "America/New_York"), "07:06:40");
+  assert.equal(formatDateTime(SAMPLE_SECONDS, "America/New_York"), "2024-08-18 07:06:40");
+});
+
+test("时区参数跨零点时日期与时刻一起换算", () => {
+  // 2024-08-18T16:30:00Z = 上海 00:30，UTC 仍是前一天 16:30
+  const seconds = Date.UTC(2024, 7, 18, 16, 30, 0) / 1000;
+  assert.equal(formatDateTime(seconds, ARCHIVE_TIME_ZONE), "2024-08-19 00:30:00");
+  assert.equal(formatDateTime(seconds, "UTC"), "2024-08-18 16:30:00");
+});
+
+test("非法时区回退到归档时区而不是抛错", () => {
+  assert.equal(formatTimestamp(SAMPLE_SECONDS, true, "Not/AZone"), "19:06:40");
+  assert.equal(formatDateTime(SAMPLE_SECONDS, "Not/AZone"), "2024-08-18 19:06:40");
+  assert.equal(formatTimestamp(undefined, true, "Not/AZone"), "");
+  assert.equal(formatDateTime(0, "Not/AZone"), "");
 });

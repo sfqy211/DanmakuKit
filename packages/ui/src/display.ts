@@ -1,22 +1,100 @@
-/** unix 秒时间戳 → 本地时间 HH:MM（withSeconds 时到 HH:MM:SS），空值返回空串 */
-export function formatTimestamp(ts?: number, withSeconds = false): string {
-  if (!ts) return "";
-  const date = new Date(ts * 1000);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  return withSeconds ? `${clock}:${pad(date.getSeconds())}` : clock;
-}
-
-/** unix 秒时间戳 → 本地完整时间 YYYY-MM-DD HH:MM:SS（右键菜单里展示用），空值返回空串 */
-export function formatDateTime(ts?: number): string {
-  if (!ts) return "";
-  const date = new Date(ts * 1000);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${formatTimestamp(ts, true)}`;
-}
-
 /** 归档场景固定使用的时区：B 站直播按北京时间归档，与观众本地时区无关。 */
 export const ARCHIVE_TIME_ZONE = "Asia/Shanghai";
+
+const CLOCK_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+const CLOCK_OPTIONS: Intl.DateTimeFormatOptions = {
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+};
+
+const DAY_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+};
+
+/**
+ * 按 timeZone 取缓存的 formatter：每帧都 new Intl.DateTimeFormat 很贵，而时区在
+ * 一次渲染里通常相同。非法时区串回退到归档时区，避免一条坏数据让整行抛错。
+ */
+function resolveFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  timeZone: string,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const cached = cache.get(timeZone);
+  if (cached) return cached;
+
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+  } catch {
+    formatter = new Intl.DateTimeFormat(locale, {
+      ...options,
+      timeZone: ARCHIVE_TIME_ZONE,
+    });
+  }
+  cache.set(timeZone, formatter);
+  return formatter;
+}
+
+function pickPart(parts: Intl.DateTimeFormatPart[], type: string): string {
+  return parts.find((part) => part.type === type)?.value ?? "";
+}
+
+function clockInTimeZone(date: Date, timeZone: string): string {
+  const parts = resolveFormatter(CLOCK_FORMATTERS, timeZone, "en-GB", CLOCK_OPTIONS).formatToParts(date);
+  return `${pickPart(parts, "hour")}:${pickPart(parts, "minute")}:${pickPart(parts, "second")}`;
+}
+
+function dayInTimeZone(date: Date, timeZone: string): string {
+  const parts = resolveFormatter(DAY_FORMATTERS, timeZone, "sv-SE", DAY_OPTIONS).formatToParts(date);
+  return `${pickPart(parts, "year")}-${pickPart(parts, "month")}-${pickPart(parts, "day")}`;
+}
+
+/**
+ * unix 秒时间戳 → 时刻 HH:MM（withSeconds 时到 HH:MM:SS），空值返回空串。
+ *
+ * 缺省仍按浏览器本地时区，保持既有消费方的行为；归档场景显式传
+ * `ARCHIVE_TIME_ZONE`（或任意 IANA 时区）即可固定口径。非法时区回退到归档时区。
+ */
+export function formatTimestamp(
+  ts?: number,
+  withSeconds = false,
+  timeZone?: string,
+): string {
+  if (!ts) return "";
+  const date = new Date(ts * 1000);
+  if (timeZone === undefined) {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return withSeconds ? `${clock}:${pad(date.getSeconds())}` : clock;
+  }
+
+  const clock = clockInTimeZone(date, timeZone);
+  return withSeconds ? clock : clock.slice(0, 5);
+}
+
+/**
+ * unix 秒时间戳 → 完整时间 YYYY-MM-DD HH:MM:SS（右键菜单里展示用），空值返回空串。
+ *
+ * 时区语义与 {@link formatTimestamp} 相同：缺省跟随浏览器本地时区，显式传入时固定该时区。
+ */
+export function formatDateTime(ts?: number, timeZone?: string): string {
+  if (!ts) return "";
+  const date = new Date(ts * 1000);
+  if (timeZone === undefined) {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${formatTimestamp(ts, true)}`;
+  }
+
+  return `${dayInTimeZone(date, timeZone)} ${clockInTimeZone(date, timeZone)}`;
+}
 
 const ARCHIVE_DAY_FORMAT = new Intl.DateTimeFormat("sv-SE", {
   timeZone: ARCHIVE_TIME_ZONE,

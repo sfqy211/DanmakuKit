@@ -16,12 +16,28 @@ export interface LikeCountUpdatePayload {
   clickCount: number;
 }
 
+/**
+ * b 豆表情包条目（`danmaku` 的 `extra.emots`）。
+ *
+ * Rust 侧只保留表情图片地址与宽高，键是表情 token；缺省宽高会输出成 null。
+ */
+export interface BmoteEmoticon {
+  /** 已统一成 https 的图片地址 */
+  url: string;
+  width?: number | null;
+  height?: number | null;
+}
+
 export interface InlineEmoticon {
   count?: number;
   descript?: string;
   emoji?: string;
   emoticonId?: number;
+  /** B 站原始下发用 snake_case（`emoticon_id`），与 camelCase 同时存在时以 camelCase 为准 */
+  emoticon_id?: number;
   emoticonUnique?: string;
+  /** B 站原始下发用 snake_case（`emoticon_unique`），与 camelCase 同时存在时以 camelCase 为准 */
+  emoticon_unique?: string;
   height?: number;
   url: string;
   width?: number;
@@ -29,12 +45,20 @@ export interface InlineEmoticon {
 
 export interface BigEmoticonOptions {
   emoticonUnique: string;
+  /** B 站原始下发用 snake_case（`emoticon_unique`），与 camelCase 同时存在时以 camelCase 为准 */
+  emoticon_unique?: string;
   url: string;
   width: number;
   height: number;
   isDynamic?: number;
+  /** B 站原始下发用 snake_case（`is_dynamic`） */
+  is_dynamic?: number;
   bulgeDisplay?: number;
+  /** B 站原始下发用 snake_case（`bulge_display`） */
+  bulge_display?: number;
   inPlayerArea?: number;
+  /** B 站原始下发用 snake_case（`in_player_area`） */
+  in_player_area?: number;
 }
 
 export interface DanmakuMessage {
@@ -64,6 +88,8 @@ export interface DanmakuMessage {
   messageFontColor?: string;
   backgroundImage?: string;
   emots?: Record<string, InlineEmoticon>;
+  /** b 豆表情包，键为表情 token（`danmaku` 的 `extra.emots`，与 `emots` 同源但只保留图片信息） */
+  bmotes?: Record<string, BmoteEmoticon>;
   emoticonOptions?: BigEmoticonOptions;
   /** @回复的目标用户 UID */
   replyUid?: number;
@@ -156,6 +182,10 @@ export interface DanmakuMessage {
   fansclub?: number;
   area?: string;
   parentArea?: string;
+  /** 二级分区 ID，来自 `ROOM_CHANGE`（`roomName`）；名称可能重名，ID 不会 */
+  areaId?: number;
+  /** 一级分区 ID，来自 `ROOM_CHANGE`（`roomName`） */
+  parentAreaId?: number;
   /** 看过人数（`watched`） */
   watched?: number;
   /** 在线观众数（`online`） */

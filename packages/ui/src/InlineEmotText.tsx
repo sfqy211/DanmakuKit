@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { resolveEmoticonIdentity } from "./emoticon.js";
 import { DanmakuImage, type DanmakuImageOptions } from "./image.js";
 import type { EmoticonStyle, InlineEmoticon } from "./types.js";
 
@@ -53,6 +54,8 @@ export function InlineEmotText({
 
     const token = match[0];
     const emot = emots[token];
+    // B 站原始条目只有 snake_case 的身份字段，React key 也要按归一化后的身份取
+    const identity = resolveEmoticonIdentity(emot);
 
     if (emoticonStyle === "hidden") {
       // 不显示：跳过表情 token
@@ -64,7 +67,7 @@ export function InlineEmotText({
       const persistent = cachedEmotUrls?.has(emot.url) ?? false;
       parts.push(
         <Image
-          key={`${token}-${index}`}
+          key={`${identity.emoticonUnique ?? token}-${index}`}
           src={resolveImageUrl?.(emot.url) ?? emot.url}
           alt={emot.emoji ?? token}
           title={emot.descript ?? token}

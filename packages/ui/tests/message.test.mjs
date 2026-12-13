@@ -207,3 +207,57 @@ test("bubble variables retain Android alpha conversion and the hide setting", ()
   assert.doesNotMatch(renderMessage({ ...item, bubbleColor: "#1453BAFF,invalid" }), /--bubble-start:/);
   assert.doesNotMatch(renderMessage({ ...item, type: "gift", giftName: "免费礼物" }), /--bubble-start:/);
 });
+
+test("归档直传的 snake_case 大表情仍走官方尺寸上限与身份 alt", () => {
+  const officialBig = captureImages();
+  renderMessage({
+    ...BASE_MESSAGE,
+    dmType: 1,
+    content: "[大表情]",
+    emoticonOptions: {
+      emoticon_unique: "official_1",
+      url: "big.png",
+      width: 120,
+      height: 28,
+      is_dynamic: 0,
+      bulge_display: 1,
+      in_player_area: 1,
+    },
+  }, { fontSize: 21, imageComponent: officialBig.Image });
+  assert.equal(officialBig.images.length, 1);
+  // 官方表情上限 56 -> 56 * 1.5 = 84；普通表情固定 48 * 1.5 = 72
+  assert.deepEqual(officialBig.images[0].style, { width: 84, height: 42 });
+  assert.equal(officialBig.images[0].alt, "official_1");
+
+  const fanBig = captureImages();
+  renderMessage({
+    ...BASE_MESSAGE,
+    dmType: 1,
+    content: "[粉丝表情]",
+    emoticonOptions: {
+      emoticon_unique: "room_1883358196_84748",
+      url: "fan.png",
+      width: 162,
+      height: 162,
+    },
+  }, { imageComponent: fanBig.Image });
+  assert.deepEqual(fanBig.images[0].style, { width: 48, height: 48 });
+  assert.equal(fanBig.images[0].alt, "room_1883358196_84748");
+});
+
+test("系统事件的时刻默认固定北京时间，可显式换时区且非法值回退", () => {
+  // 2024-08-18T11:06:40Z
+  const live = {
+    ...BASE_MESSAGE,
+    type: "live",
+    content: "直播已开始",
+    timestamp: 1_723_979_200,
+  };
+  const defaultMarkup = renderMessage(live);
+  assert.match(defaultMarkup, /19:06:40/);
+  assert.doesNotMatch(defaultMarkup, /11:06:40/);
+
+  assert.match(renderMessage(live, { timeZone: "UTC" }), /11:06:40/);
+  assert.match(renderMessage(live, { timeZone: "America/New_York" }), /07:06:40/);
+  assert.match(renderMessage(live, { timeZone: "Not/AZone" }), /19:06:40/);
+});

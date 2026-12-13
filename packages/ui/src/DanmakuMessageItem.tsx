@@ -19,9 +19,11 @@ import {
   User,
 } from "lucide-react";
 import { InlineEmotText, isEmoticonOnlyContent } from "./InlineEmotText.js";
+import { resolveEmoticonIdentity } from "./emoticon.js";
 import { MedalBadge } from "./MedalBadge.js";
 import { DanmakuImage, type DanmakuImageOptions } from "./image.js";
 import {
+  ARCHIVE_TIME_ZONE,
   formatDateTime,
   formatTimestamp,
   parseBubbleColor,
@@ -82,6 +84,14 @@ export interface DanmakuMessageItemProps
   labels?: Partial<DanmakuMessageLabels>;
   /** 缺省时跟随调用方的 .dark 主题。 */
   theme?: "light" | "dark";
+  /**
+   * 时间显示时区（IANA 名称），默认 `Asia/Shanghai`。
+   *
+   * 归档场景固定北京时间：不传（或传 `undefined`）时按上海时区显示，
+   * 否则同一场直播在不同观众的本地时区下会变成不同时刻；显式传入其他时区
+   * （如 `UTC`、`America/New_York`）即可自定义，非法值回退到归档时区。
+   */
+  timeZone?: string;
 }
 
 function getMessageTextClass(type: string): string {
@@ -119,7 +129,8 @@ function getBigEmoticonSize(
     return base;
   }
 
-  if (emoticon.emoticonUnique?.startsWith("official_")) {
+  // 官方表情的尺寸上限按 emoticonUnique 判断，B 站原始对象只有 snake_case 拼写
+  if (resolveEmoticonIdentity(emoticon).emoticonUnique?.startsWith("official_")) {
     return {
       width: Math.round(Math.min(emoticon.width ?? 48, 56) * scale),
       height: Math.round(Math.min(emoticon.height ?? 48, 56) * scale),
@@ -140,6 +151,7 @@ function ContextMenu({
   onCopy,
   theme,
   labels,
+  timeZone,
 }: {
   item: DanmakuMessage;
   x: number;
@@ -147,6 +159,7 @@ function ContextMenu({
   onClose: (restoreFocus?: boolean) => void;
   theme?: "light" | "dark";
   labels?: Partial<DanmakuMessageLabels>;
+  timeZone: string;
 } & DanmakuMessageActions) {
   const menuNodeRef = useRef<HTMLDivElement | null>(null);
 
@@ -352,7 +365,7 @@ function ContextMenu({
           <div className="danmaku-context-time">
             <Clock className="danmaku-context-icon" />
             <span className="danmaku-time-value">
-              {formatDateTime(item.timestamp)}
+              {formatDateTime(item.timestamp, timeZone)}
             </span>
           </div>
         </>
@@ -373,6 +386,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
   appearance = {},
   theme,
   labels,
+  timeZone = ARCHIVE_TIME_ZONE,
   imageComponent: Image = DanmakuImage,
   resolveImageUrl,
 }: DanmakuMessageItemProps) {
@@ -397,6 +411,10 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
     emoticonStyle === "image"
       ? getBigEmoticonSize(item.emoticonOptions, scale)
       : null;
+  // alt 也使用归一化后的身份：归档里大表情只有 snake_case 的 emoticon_unique
+  const bigEmoticonUnique = resolveEmoticonIdentity(
+    item.emoticonOptions,
+  ).emoticonUnique;
 
   // 大表情是否在已加载的表情包中（优先本地缓存）
   const bigEmotPersistent =
@@ -487,7 +505,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
           {item.content}
         </span>
         <span className="danmaku-system-muted">
-          {formatTimestamp(item.timestamp, true)}
+          {formatTimestamp(item.timestamp, true, timeZone)}
         </span>
       </div>
     );
@@ -595,7 +613,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
                   resolveImageUrl?.(item.emoticonOptions.url) ??
                   item.emoticonOptions.url
                 }
-                alt={item.emoticonOptions.emoticonUnique}
+                alt={bigEmoticonUnique}
                 persistent={bigEmotPersistent}
                 className="danmaku-big-emoticon-image"
                 style={{
@@ -655,6 +673,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem({
             onCopy={onCopy}
             labels={labels}
             theme={theme}
+            timeZone={timeZone}
           />,
           document.body,
         )}
