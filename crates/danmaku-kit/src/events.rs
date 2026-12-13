@@ -286,9 +286,7 @@ pub fn parse_live_cutoff_v2(command: &Value, room_id: u64) -> Option<DanmakuEven
     let reason = messages
         .and_then(|list| {
             list.iter()
-                .find(|item| {
-                    item.get("label").and_then(Value::as_str) == Some("违规原因")
-                })
+                .find(|item| item.get("label").and_then(Value::as_str) == Some("违规原因"))
                 .and_then(|item| item.get("content"))
                 .and_then(Value::as_str)
         })

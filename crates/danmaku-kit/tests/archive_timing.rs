@@ -88,11 +88,17 @@ fn cutoff_v2_uses_server_timestamp() {
 fn events_without_server_time_are_not_returned() {
     // 在线人数、点赞数、警告、标题变更都不该出现在归档流里。
     for (cmd, payload) in [
-        ("ONLINE_RANK_COUNT", json!({"data": {"count": 10, "online_count": 20}})),
+        (
+            "ONLINE_RANK_COUNT",
+            json!({"data": {"count": 10, "online_count": 20}}),
+        ),
         ("LIKE_INFO_V3_UPDATE", json!({"data": {"click_count": 300}})),
         ("WATCHED_CHANGE", json!({"data": {"num": 4000}})),
         ("WARNING", json!({"msg": "警告", "roomid": 1})),
-        ("ROOM_CHANGE", json!({"data": {"title": "新标题", "area_id": 1}})),
+        (
+            "ROOM_CHANGE",
+            json!({"data": {"title": "新标题", "area_id": 1}}),
+        ),
     ] {
         let mut body = payload;
         body["cmd"] = json!(cmd);

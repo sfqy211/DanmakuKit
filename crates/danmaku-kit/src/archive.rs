@@ -60,7 +60,7 @@ pub fn is_snapshot(event_type: &str) -> bool {
 /// `preparing`/`liveCutoff` 走各自的 timed 解析器；其余事件类型的时间字段
 /// 在解析时就已确定为服务端来源。
 pub fn timed_events_for(command: &serde_json::Value, room_id: u64) -> Vec<crate::time::TimedEvent> {
-    use crate::time::{TimedEvent, TimeSource};
+    use crate::time::{TimeSource, TimedEvent};
 
     let cmd = command
         .get("cmd")
