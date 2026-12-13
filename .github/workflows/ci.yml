@@ -14,8 +14,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # 只验证实际支持的平台。这个库服务的是 DeskRadio（Windows）与
+      # LiveLoom 归档服务（Linux），没有 macOS 端，跑它只会多占一份配额。
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
