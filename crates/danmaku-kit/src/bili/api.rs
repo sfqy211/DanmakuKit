@@ -163,7 +163,7 @@ impl BiliApiClient {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mut avatar: Option<String> = None;
+        let mut avatar = media_url(data, &["face", "avatar"]);
 
         // /room/v1/Room/get_info 不返回 uname 和头像，通过 uid 补充获取
         if fetch_author && (uname.is_empty() || avatar.is_none()) {
@@ -173,7 +173,7 @@ impl BiliApiClient {
                     uname = fetched_name.unwrap_or_default();
                 }
                 // fetch_user_info 已把空串归一为 None；这里只接受有效值
-                avatar = fetched_avatar.filter(|s| !s.is_empty());
+                avatar = avatar.or(fetched_avatar);
             }
         }
 
@@ -190,11 +190,10 @@ impl BiliApiClient {
                 uname,
                 sort_order: 0,
                 last_live_start: None,
-                cover: data
-                    .get("user_cover")
-                    .or_else(|| data.get("cover"))
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string),
+                cover: media_url(
+                    data,
+                    &["user_cover", "cover", "cover_from_user", "keyframe"],
+                ),
                 avatar,
             },
             area_name: data
@@ -263,15 +262,11 @@ impl BiliApiClient {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            cover: entry
-                .get("cover")
-                .and_then(Value::as_str)
-                .map(ToString::to_string),
-            avatar: entry
-                .get("face")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string),
+            cover: media_url(
+                entry,
+                &["cover_from_user", "cover", "user_cover", "keyframe"],
+            ),
+            avatar: media_url(entry, &["face", "avatar"]),
             is_live: entry
                 .get("live_status")
                 .and_then(Value::as_u64)
@@ -371,11 +366,7 @@ impl BiliApiClient {
                 continue;
             };
             // following 接口一般不带 face：临时按 uid 补取，只走内存缓存，不入图片缓存库。
-            let mut avatar = item
-                .get("face")
-                .or_else(|| item.get("avatar"))
-                .and_then(Value::as_str)
-                .map(String::from);
+            let mut avatar = media_url(item, &["face", "avatar", "uface"]);
             if avatar.is_none() {
                 if let Some(uid) = item.get("uid").and_then(Value::as_u64) {
                     avatar = self.fetch_user_info(uid).await.1;
@@ -394,10 +385,10 @@ impl BiliApiClient {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
-                cover: item
-                    .get("room_cover")
-                    .and_then(Value::as_str)
-                    .map(String::from),
+                cover: media_url(
+                    item,
+                    &["room_cover", "cover", "cover_from_user", "user_cover"],
+                ),
                 avatar,
                 is_live: true,
             });
@@ -1219,10 +1210,7 @@ impl BiliApiClient {
                     .get("title")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let cover = item
-                    .get("cover")
-                    .and_then(Value::as_str)
-                    .map(normalize_cover_url);
+                let cover = media_url(item, &["cover", "user_cover", "cover_from_user"]);
 
                 Some(SearchRoomResult {
                     room_id,
@@ -1230,7 +1218,7 @@ impl BiliApiClient {
                     uname: strip_em_tags(uname),
                     title: strip_em_tags(title),
                     cover,
-                    avatar: None,
+                    avatar: media_url(item, &["uface", "face", "avatar"]),
                     is_live: item.get("live_status").and_then(Value::as_u64).unwrap_or(0) == 1,
                 })
             })
@@ -1261,18 +1249,15 @@ impl BiliApiClient {
                 .get("title")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let cover = item
-                .get("uface")
-                .and_then(Value::as_str)
-                .map(normalize_cover_url);
+            let cover = media_url(&item, &["cover", "user_cover", "cover_from_user"]);
 
             results.push(SearchRoomResult {
                 room_id,
-                uid: item.get("uid").and_then(value_as_u64),
+                uid: item.get("uid").and_then(Value::as_u64),
                 uname: strip_em_tags(uname),
                 title: strip_em_tags(title),
                 cover,
-                avatar: None,
+                avatar: media_url(&item, &["uface", "face", "avatar"]),
                 is_live: item.get("live_status").and_then(Value::as_u64).unwrap_or(0) == 1,
             });
         }
@@ -1328,11 +1313,7 @@ impl BiliApiClient {
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
 
-        let avatar = entry
-            .and_then(|e| e.get("face"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string);
+        let avatar = entry.and_then(|e| media_url(e, &["face", "avatar"]));
 
         (uname, avatar)
     }
@@ -2025,6 +2006,19 @@ fn normalize_cover_url(input: &str) -> String {
     }
 }
 
+/// 从 JSON 对象按候选键顺序取第一个可用的图片外链并归一化。
+///
+/// 空串、非字符串与不安全的协议都会被跳过；B 站不同接口对封面/头像的键名
+/// 不统一（`user_cover` / `cover_from_user` / `face` / `uface`），统一在这里收口。
+fn media_url(object: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        object
+            .get(*key)
+            .and_then(Value::as_str)
+            .and_then(|raw| crate::util::normalize_media_url(&strip_em_tags(raw)))
+    })
+}
+
 fn parse_emoticon_package(value: &Value) -> Result<EmoticonPackage, String> {
     Ok(EmoticonPackage {
         pkg_id: value
@@ -2087,4 +2081,69 @@ fn parse_emoticon(value: &Value) -> Result<Emoticon, String> {
             .map(ToString::to_string),
         emoticon_options: value.get("emoticon_options").cloned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 直播间封面：优先用户封面，`cover_from_user`、`keyframe` 依次兜底；
+    /// 缺字段或空串返回 None，不产出空地址。
+    #[test]
+    fn picks_room_cover_with_fallbacks() {
+        let with_user_cover = json!({
+            "user_cover": "https://i0.hdslb.com/bfs/live/a.jpg",
+            "keyframe": "https://i0.hdslb.com/bfs/live-key-frame/b.jpg"
+        });
+        assert_eq!(
+            media_url(
+                &with_user_cover,
+                &["user_cover", "cover", "cover_from_user", "keyframe"]
+            ),
+            Some("https://i0.hdslb.com/bfs/live/a.jpg".to_string())
+        );
+
+        let fallback = json!({
+            "user_cover": "",
+            "cover_from_user": "https://i0.hdslb.com/bfs/live/b.jpg"
+        });
+        assert_eq!(
+            media_url(
+                &fallback,
+                &["user_cover", "cover", "cover_from_user", "keyframe"]
+            ),
+            Some("https://i0.hdslb.com/bfs/live/b.jpg".to_string())
+        );
+
+        let keyframe_only = json!({ "keyframe": "https://i0.hdslb.com/bfs/live-key-frame/c.jpg" });
+        assert_eq!(
+            media_url(
+                &keyframe_only,
+                &["user_cover", "cover", "cover_from_user", "keyframe"]
+            ),
+            Some("https://i0.hdslb.com/bfs/live-key-frame/c.jpg".to_string())
+        );
+
+        assert_eq!(
+            media_url(&json!({ "user_cover": null }), &["user_cover", "cover"]),
+            None
+        );
+    }
+
+    /// 头像字段在房间接口里叫 face，在搜索接口里叫 uface，都要统一到 https。
+    #[test]
+    fn picks_avatar_and_normalizes_protocol_relative_url() {
+        let entry = json!({ "face": "//i1.hdslb.com/bfs/face/a.jpg" });
+        assert_eq!(
+            media_url(&entry, &["face", "avatar"]),
+            Some("https://i1.hdslb.com/bfs/face/a.jpg".to_string())
+        );
+        let search_entry = json!({ "uface": "http://i2.hdslb.com/bfs/face/b.jpg" });
+        assert_eq!(
+            media_url(&search_entry, &["uface", "face", "avatar"]),
+            Some("https://i2.hdslb.com/bfs/face/b.jpg".to_string())
+        );
+        assert_eq!(media_url(&json!({}), &["face", "avatar"]), None);
+    }
 }

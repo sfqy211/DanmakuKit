@@ -47,4 +47,4 @@ pub use timeline::{
     covered_millis, gaps_in_window, merge_intervals, secs_to_millis, to_unix_millis,
     CoverageTracker, Interval,
 };
-pub use util::{generate_anon_uid, is_anon_uid, resolve_uid};
+pub use util::{generate_anon_uid, is_anon_uid, normalize_media_url, resolve_uid};

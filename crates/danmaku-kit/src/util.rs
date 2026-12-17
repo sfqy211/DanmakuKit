@@ -92,6 +92,27 @@ pub fn enforce_https(url: Option<&str>) -> String {
     url.unwrap_or_default().replace("http:", "https:")
 }
 
+/// 归一化图片外链：去掉首尾空白，`//` 与 `http://` 提升到 `https://`。
+/// 空串、含控制字符或不是 http(s) 地址的值返回 `None`。
+pub fn normalize_media_url(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let url = if let Some(rest) = trimmed.strip_prefix("//") {
+        format!("https://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        trimmed.to_string()
+    };
+    if url.starts_with("https://") && !url.chars().any(char::is_control) {
+        Some(url)
+    } else {
+        None
+    }
+}
+
 /// 按金额（人民币元）推导礼物/大航海特效时长（秒）。
 pub fn duration_by_price(price: f64) -> u64 {
     if price > 0.0 && price < 1.0 {
@@ -209,6 +230,30 @@ mod tests {
             "https://i0.hdslb.com/a.png"
         );
         assert_eq!(enforce_https(None), "");
+    }
+
+    #[test]
+    fn normalize_media_url_accepts_only_http_links() {
+        assert_eq!(
+            normalize_media_url(" https://i0.hdslb.com/bfs/live/cover.jpg "),
+            Some("https://i0.hdslb.com/bfs/live/cover.jpg".to_string())
+        );
+        assert_eq!(
+            normalize_media_url("//i1.hdslb.com/bfs/face/a.jpg"),
+            Some("https://i1.hdslb.com/bfs/face/a.jpg".to_string())
+        );
+        assert_eq!(
+            normalize_media_url("http://i1.hdslb.com/bfs/face/a.jpg"),
+            Some("https://i1.hdslb.com/bfs/face/a.jpg".to_string())
+        );
+        assert_eq!(normalize_media_url(""), None);
+        assert_eq!(normalize_media_url("   "), None);
+        assert_eq!(normalize_media_url("javascript:alert(1)"), None);
+        assert_eq!(
+            normalize_media_url("https://x/a.jpg\n"),
+            Some("https://x/a.jpg".to_string())
+        );
+        assert_eq!(normalize_media_url("https://x/a\nb.jpg"), None);
     }
 
     #[test]
