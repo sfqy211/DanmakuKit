@@ -1222,24 +1222,38 @@ fn parse_super_chat(command: &Value, room_id: u64) -> Option<DanmakuEvent> {
         .and_then(value_as_id_string)
         .unwrap_or_else(|| format!("sc-{room_id}-{uid}-{timestamp}-{}", price.unwrap_or(0)));
 
+    // 译文只在 SC 开启「同步翻译」时展示：普通 SC 以 trans_mark 为准
+    // （0 = 未翻译，1 = 有翻译），开启时 message_trans 为译文。
+    // 注意：部分直播间会对每笔 SC 另发 SUPER_CHAT_MESSAGE_JPN，其 message_jpn 是
+    // 平台自动生成的日语机翻（同 id 的普通消息 trans_mark=0、message_trans 为空，
+    // JPN 载荷通常也不带 trans_mark）。因此 JPN 的 message_jpn 只有在显式带
+    // trans_mark=1 时才算译文；缺少 trans_mark 的 JPN 载荷不再展示 message_jpn。
+    let cmd = command.get("cmd").and_then(Value::as_str).unwrap_or_default();
+    let trans_mark = data.get("trans_mark").and_then(value_as_u64);
+    let translation = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(ToString::to_string)
+    };
+    let content_trans = match trans_mark {
+        Some(0) => None,
+        Some(_) => ["message_trans", "message_jpn"]
+            .iter()
+            .find_map(|key| translation(key)),
+        // 缺少 trans_mark 的旧普通载荷：仍按 message_trans 非空判断
+        None if cmd != "SUPER_CHAT_MESSAGE_JPN" => translation("message_trans"),
+        None => None,
+    };
+
     Some(DanmakuEvent {
         id,
         room_id,
         event_type: "superChat".to_string(),
         username,
         content,
-        // 译文只在发送者勾选了「同步翻译」时才有：
-        //   SUPER_CHAT_MESSAGE_JPN 带 message_jpn（勾选）
-        //   SUPER_CHAT_MESSAGE     带 message_trans（同一笔的镜像，通常为空串）
-        // 两者都可能存在但为空串，必须先 trim+过滤再回退，
-        // 否则 message_jpn="" 会把有值的 message_trans 挡掉（or_else 不会因空串跳过）。
-        content_trans: ["message_jpn", "message_trans"].iter().find_map(|key| {
-            data.get(*key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(ToString::to_string)
-        }),
+        content_trans,
         timestamp,
         avatar: user_info
             .get("face")
@@ -1951,7 +1965,35 @@ mod tests {
         assert_eq!(regular_event.id, "6522809");
         assert_eq!(jpn_event.id, regular_event.id);
         assert_eq!(regular_event.content_trans, None);
-        assert_eq!(jpn_event.content_trans.as_deref(), Some("翻訳"));
+        // JPN 载荷未带 trans_mark 时 message_jpn 只是平台自动机翻，不算开启翻译
+        assert_eq!(jpn_event.content_trans, None);
+    }
+
+    #[test]
+    fn super_chat_ignores_auto_japanese_translation_when_not_enabled() {
+        // 回归：部分直播间（如虚拟主播区）会对每笔 SC 下发 SUPER_CHAT_MESSAGE_JPN
+        // 的 message_jpn 日语机翻，即使发送者没有开启同步翻译。真实样本同 id=5806193：
+        // 普通消息 trans_mark=0、message_trans=""，JPN 消息不带 trans_mark 但 message_jpn 非空。
+        let regular = json!({
+            "cmd": "SUPER_CHAT_MESSAGE",
+            "data": {
+                "id": 5806193u64, "uid": "1", "price": 100,
+                "message": "阿呆啊不鲸宝生日快乐!",
+                "message_trans": "", "trans_mark": 0,
+                "user_info": { "uname": "用户" },
+            }
+        });
+        let jpn = json!({
+            "cmd": "SUPER_CHAT_MESSAGE_JPN",
+            "data": {
+                "id": "5806193", "uid": "1", "price": 100,
+                "message": "阿呆啊不鲸宝生日快乐!",
+                "message_jpn": "お誕生日おめでとう！",
+                "user_info": { "uname": "用户" },
+            }
+        });
+        assert_eq!(parse_danmaku_events(&regular, 1)[0].content_trans, None);
+        assert_eq!(parse_danmaku_events(&jpn, 1)[0].content_trans, None);
     }
 
     #[test]
@@ -1975,31 +2017,59 @@ mod tests {
 
     #[test]
     fn super_chat_only_shows_translation_when_sender_enabled_it() {
-        // 回归：B 站对每笔 SC 都下发 message_trans 字段，但没勾选翻译时是空串。
-        // 实测绝大多数 SC 的 message_trans 为空，只有勾了「同步翻译」的才有值。
-        // 必须过滤空串，否则所有 SC 都会挂一段空译文行。
+        // 回归：B 站对每笔 SC 都下发 message_trans 字段，但没勾选翻译时是空串且
+        // trans_mark=0。只有勾了「同步翻译」（trans_mark=1）才展示译文。
         let plain = json!({
             "cmd": "SUPER_CHAT_MESSAGE",
             "data": {
                 "id": "1", "uid": "2", "price": 30,
                 "message": "没勾翻译",
-                "message_trans": "",
+                "message_trans": "", "trans_mark": 0,
                 "user_info": { "uname": "用户" },
             }
         });
         let events = parse_danmaku_events(&plain, 1);
         assert_eq!(events[0].content_trans, None, "空串译文不能显示");
 
-        let translated = json!({
-            "cmd": "SUPER_CHAT_MESSAGE_JPN",
+        // trans_mark=0 时即使字段意外非空也不展示
+        let marked_untranslated = json!({
+            "cmd": "SUPER_CHAT_MESSAGE",
             "data": {
                 "id": "2", "uid": "2", "price": 30,
+                "message": "没勾翻译",
+                "message_trans": "不应展示", "trans_mark": 0,
+                "user_info": { "uname": "用户" },
+            }
+        });
+        let events = parse_danmaku_events(&marked_untranslated, 1);
+        assert_eq!(events[0].content_trans, None, "trans_mark=0 不能显示译文");
+
+        let translated = json!({
+            "cmd": "SUPER_CHAT_MESSAGE",
+            "data": {
+                "id": "3", "uid": "2", "price": 30,
                 "message": "勾了翻译",
-                "message_jpn": "私は黙ってコストをかけた",
+                "message_trans": "私は黙ってコストをかけた", "trans_mark": 1,
                 "user_info": { "uname": "用户" },
             }
         });
         let events = parse_danmaku_events(&translated, 1);
+        assert_eq!(
+            events[0].content_trans.as_deref(),
+            Some("私は黙ってコストをかけた")
+        );
+
+        // JPN 载荷显式带 trans_mark=1 时 message_jpn 仍可作译文
+        let translated_jpn = json!({
+            "cmd": "SUPER_CHAT_MESSAGE_JPN",
+            "data": {
+                "id": "4", "uid": "2", "price": 30,
+                "message": "勾了翻译",
+                "message_jpn": "私は黙ってコストをかけた", "trans_mark": 1,
+                "user_info": { "uname": "用户" },
+            }
+        });
+        let events = parse_danmaku_events(&translated_jpn, 1);
         assert_eq!(
             events[0].content_trans.as_deref(),
             Some("私は黙ってコストをかけた")
@@ -2016,7 +2086,7 @@ mod tests {
                 "id": "3", "uid": "2", "price": 30,
                 "message": "原文",
                 "message_jpn": "   ",
-                "message_trans": "機翻のテキスト",
+                "message_trans": "機翻のテキスト", "trans_mark": 1,
                 "user_info": { "uname": "用户" },
             }
         });

@@ -24,7 +24,7 @@ pub struct DanmakuEvent {
     pub event_type: String,
     pub username: String,
     pub content: String,
-    /// 醒目留言的外文/机翻文案（message_jpn / message_trans），无翻译时为空
+    /// 醒目留言译文（仅 SC 开启「同步翻译」时提供，来源 message_trans / message_jpn），未开启或无翻译时为空
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_trans: Option<String>,
     /// 消息时间，Unix **秒**。各命令原始下发单位不一致（DANMU_MSG 是毫秒，
