@@ -10,8 +10,102 @@ use crate::models::stream::{StreamInfo, UrlInfo};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use tokio::sync::Mutex;
+
+/// 限频基础退避时长：首次命中 412/429 后静默 2 分钟，给出足够的风控冷静期。
+const RATE_LIMIT_BASE_BACKOFF_SECS: u64 = 120;
+/// 连续命中时的退避上限（15 分钟）。
+const RATE_LIMIT_MAX_BACKOFF_SECS: u64 = 900;
+
+/// 接口限频退避闸门（HTTP 412 / 业务码 -412 / HTTP 429）。
+///
+/// B 站风控按 IP 生效，同一进程内的所有 `BiliApiClient` 共享同一个闸门：
+/// 命中限频后，在退避窗口内对同一接口直接短路返回、不再发网络请求，
+/// 避免定时轮询/补取头像不断触发 412 把封禁续上。
+#[derive(Debug, Default)]
+pub struct RateLimitGate {
+    states: StdMutex<std::collections::HashMap<String, BackoffState>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BackoffState {
+    until_secs: u64,
+    strikes: u32,
+}
+
+impl RateLimitGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 距解除退避还剩多少秒；`None` 表示当前允许请求。
+    pub fn remaining_secs(&self, key: &str) -> Option<u64> {
+        self.remaining_secs_at(key, super::unix_secs())
+    }
+
+    fn remaining_secs_at(&self, key: &str, now: u64) -> Option<u64> {
+        let states = self
+            .states
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let state = states.get(key)?;
+        let remaining = state.until_secs.saturating_sub(now);
+        (remaining > 0).then_some(remaining)
+    }
+
+    /// 记录一次限频命中，返回本次退避秒数。
+    /// 连续命中按 2 倍递增（120s → 240s → 480s → 900s 封顶）。
+    pub fn record_rate_limit(&self, key: &str) -> u64 {
+        self.record_rate_limit_at(key, super::unix_secs())
+    }
+
+    fn record_rate_limit_at(&self, key: &str, now: u64) -> u64 {
+        let mut states = self
+            .states
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let state = states.entry(key.to_string()).or_insert(BackoffState {
+            until_secs: 0,
+            strikes: 0,
+        });
+        // 退避窗口内并发返回的 412 属于同一次风控：沿用当前窗口，不重复加倍
+        if state.until_secs > now {
+            return state.until_secs - now;
+        }
+        state.strikes = state.strikes.saturating_add(1);
+        let backoff = RATE_LIMIT_BASE_BACKOFF_SECS
+            .saturating_mul(1u64 << (state.strikes - 1).min(3))
+            .min(RATE_LIMIT_MAX_BACKOFF_SECS);
+        state.until_secs = now.saturating_add(backoff);
+        backoff
+    }
+
+    /// 接口恢复正常后清除该接口的退避记录与连续命中计数。
+    pub fn record_success(&self, key: &str) {
+        let mut states = self
+            .states
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        states.remove(key);
+    }
+}
+
+/// 进程级共享闸门：B 站按 IP 限频，同一进程里多次新建的客户端必须共用退避状态。
+fn rate_limit_gate() -> &'static RateLimitGate {
+    static GATE: OnceLock<RateLimitGate> = OnceLock::new();
+    GATE.get_or_init(RateLimitGate::new)
+}
+
+/// 退避键：同一接口不同 query 共享配额（只去掉 query 与 fragment）。
+fn rate_limit_key(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
+fn is_rate_limit_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::PRECONDITION_FAILED
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+}
 
 #[derive(Clone)]
 pub struct BiliApiClient {
@@ -357,6 +451,21 @@ impl BiliApiClient {
             .and_then(Value::as_array)
             .ok_or_else(|| "following 响应缺少 data.list".to_string())?;
 
+        // following 接口一般不带 face：收集缺头像的 uid 合并成一次批量补取请求。
+        // 逐个 uid 打 get_status_info_by_uids 会很快触发 HTTP 412 限频。
+        let missing_uids: Vec<u64> = list
+            .iter()
+            .filter(|item| item.get("live_status").and_then(Value::as_u64) == Some(1))
+            .filter(|item| media_url(item, &["face", "avatar", "uface"]).is_none())
+            .filter_map(|item| item.get("uid").and_then(Value::as_u64))
+            .collect();
+        let mut avatars: std::collections::HashMap<u64, Option<String>> = self
+            .fetch_users_info(&missing_uids)
+            .await
+            .into_iter()
+            .map(|(uid, (_uname, avatar))| (uid, avatar))
+            .collect();
+
         let mut result = Vec::new();
         for item in list {
             if item.get("live_status").and_then(Value::as_u64) != Some(1) {
@@ -365,16 +474,12 @@ impl BiliApiClient {
             let Some(room_id) = item.get("roomid").and_then(Value::as_u64) else {
                 continue;
             };
-            // following 接口一般不带 face：临时按 uid 补取，只走内存缓存，不入图片缓存库。
-            let mut avatar = media_url(item, &["face", "avatar", "uface"]);
-            if avatar.is_none() {
-                if let Some(uid) = item.get("uid").and_then(Value::as_u64) {
-                    avatar = self.fetch_user_info(uid).await.1;
-                }
-            }
+            let uid = item.get("uid").and_then(Value::as_u64);
+            let avatar = media_url(item, &["face", "avatar", "uface"])
+                .or_else(|| uid.and_then(|uid| avatars.remove(&uid)).flatten());
             result.push(SearchRoomResult {
                 room_id,
-                uid: item.get("uid").and_then(Value::as_u64),
+                uid,
                 uname: item
                     .get("uname")
                     .and_then(Value::as_str)
@@ -1289,33 +1394,67 @@ impl BiliApiClient {
             )
             .await
         {
-            Ok(response) => Some(response),
+            Ok(response) => response,
             Err(error) => {
                 log::warn!("[room] 补全主播信息失败 uid={uid}: {error}");
-                None
+                return (None, None);
             }
         };
 
-        let entry = response
-            .as_ref()
-            .and_then(|r| r.get("data"))
-            .and_then(|data| data.get(uid.to_string()));
-
-        if entry.is_none() {
+        let Some(entry) = response
+            .get("data")
+            .and_then(|data| data.get(uid.to_string()))
+        else {
             log::warn!("[room] 补全主播信息失败 uid={uid}: 接口未返回该用户（可能被限频降级）");
+            return (None, None);
+        };
+
+        parse_author_entry(entry)
+    }
+
+    /// 批量补取多个 uid 的主播名与头像：合并为一次 `get_status_info_by_uids` 请求。
+    ///
+    /// 关注列表等场景可能同时缺多个头像；逐个 uid 请求会迅速撞上该接口的限频
+    /// （HTTP 412），反而让后续请求全部失败。
+    async fn fetch_users_info(
+        &self,
+        uids: &[u64],
+    ) -> std::collections::HashMap<u64, (Option<String>, Option<String>)> {
+        let mut result = std::collections::HashMap::new();
+        if uids.is_empty() {
+            return result;
         }
 
-        // 限频降级时接口可能返回空串（code=0 但 uname/face 为空）：归一为 None，
-        // 避免空串参与 upsert 覆盖库里的有效值
-        let uname = entry
-            .and_then(|e| e.get("uname"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string);
+        let query = uids
+            .iter()
+            .map(|uid| format!("uids[]={uid}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let url =
+            format!("https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?{query}");
 
-        let avatar = entry.and_then(|e| media_url(e, &["face", "avatar"]));
+        let response = match self.get_json(&url, None).await {
+            Ok(response) => response,
+            Err(error) => {
+                log::warn!(
+                    "[room] 批量补全主播信息失败（{} 个 uid）: {error}",
+                    uids.len()
+                );
+                return result;
+            }
+        };
 
-        (uname, avatar)
+        let data = response.get("data").and_then(Value::as_object);
+        for uid in uids {
+            let Some(entry) = data.and_then(|data| data.get(&uid.to_string())) else {
+                continue;
+            };
+            let (uname, avatar) = parse_author_entry(entry);
+            if uname.is_some() || avatar.is_some() {
+                result.insert(*uid, (uname, avatar));
+            }
+        }
+        result
     }
 
     pub async fn get_emoticons(&self, room_id: u64) -> Result<Vec<EmoticonPackage>, String> {
@@ -1569,11 +1708,30 @@ impl BiliApiClient {
         ])
     }
 
+    /// 该接口是否处于限频退避窗口内；命中时直接短路，不发网络请求。
+    fn check_rate_limit(&self, url: &str) -> Result<(), String> {
+        let key = rate_limit_key(url);
+        if let Some(remaining) = rate_limit_gate().remaining_secs(key) {
+            return Err(format!("B站接口限频退避中（约还需 {remaining} 秒）: {key}"));
+        }
+        Ok(())
+    }
+
+    /// 记录一次限频命中（412/429 或业务码 -412），返回对外错误信息。
+    fn note_rate_limited(&self, url: &str, reason: &str) -> String {
+        let key = rate_limit_key(url);
+        let backoff = rate_limit_gate().record_rate_limit(key);
+        log::warn!("[bili] 接口限频（{reason}），退避 {backoff} 秒: {key}");
+        format!("B站接口限频（{reason}），退避 {backoff} 秒: {key}")
+    }
+
     async fn get_json(
         &self,
         url: &str,
         params: Option<BTreeMap<String, String>>,
     ) -> Result<Value, String> {
+        self.check_rate_limit(url)?;
+
         let mut request = self.client.get(url).header("Referer", super::BILI_REFERER);
 
         // 始终发送 Cookie（至少包含 buvid3）
@@ -1587,13 +1745,25 @@ impl BiliApiClient {
         }
 
         let response = request.send().await.map_err(|error| error.to_string())?;
-        response
+        let status = response.status();
+        if is_rate_limit_status(status) {
+            let _ = response.text().await;
+            return Err(self.note_rate_limited(url, &format!("HTTP {}", status.as_u16())));
+        }
+        let value = response
             .json::<Value>()
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| format!("{error}（HTTP {}）", status.as_u16()))?;
+        if value.get("code").and_then(Value::as_i64) == Some(-412) {
+            return Err(self.note_rate_limited(url, "业务码 -412"));
+        }
+        rate_limit_gate().record_success(rate_limit_key(url));
+        Ok(value)
     }
 
     async fn post_form(&self, url: &str, form: &BTreeMap<String, String>) -> Result<Value, String> {
+        self.check_rate_limit(url)?;
+
         let mut request = self.client.post(url).header("Referer", super::BILI_REFERER);
 
         // 始终发送 Cookie（至少包含 buvid3）
@@ -1607,11 +1777,20 @@ impl BiliApiClient {
             .send()
             .await
             .map_err(|error| error.to_string())?;
-
-        response
+        let status = response.status();
+        if is_rate_limit_status(status) {
+            let _ = response.text().await;
+            return Err(self.note_rate_limited(url, &format!("HTTP {}", status.as_u16())));
+        }
+        let value = response
             .json::<Value>()
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| format!("{error}（HTTP {}）", status.as_u16()))?;
+        if value.get("code").and_then(Value::as_i64) == Some(-412) {
+            return Err(self.note_rate_limited(url, "业务码 -412"));
+        }
+        rate_limit_gate().record_success(rate_limit_key(url));
+        Ok(value)
     }
 
     pub async fn send_danmaku(
@@ -1928,6 +2107,8 @@ impl BiliApiClient {
         referer: &str,
         origin: &str,
     ) -> Result<Value, String> {
+        self.check_rate_limit(url)?;
+
         let mut request = self
             .client
             .post(url)
@@ -1946,10 +2127,20 @@ impl BiliApiClient {
             .send()
             .await
             .map_err(|error| error.to_string())?;
+        let status = response.status();
+        if is_rate_limit_status(status) {
+            let _ = response.text().await;
+            return Err(self.note_rate_limited(url, &format!("HTTP {}", status.as_u16())));
+        }
 
         let text = response.text().await.map_err(|error| error.to_string())?;
-        serde_json::from_str(&text)
-            .map_err(|_| "送礼请求被拦截，响应异常（可能触发风控，请稍后重试）".to_string())
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|_| "送礼请求被拦截，响应异常（可能触发风控，请稍后重试）".to_string())?;
+        if value.get("code").and_then(Value::as_i64) == Some(-412) {
+            return Err(self.note_rate_limited(url, "业务码 -412"));
+        }
+        rate_limit_gate().record_success(rate_limit_key(url));
+        Ok(value)
     }
 }
 
@@ -2017,6 +2208,20 @@ fn media_url(object: &Value, keys: &[&str]) -> Option<String> {
             .and_then(Value::as_str)
             .and_then(|raw| crate::util::normalize_media_url(&strip_em_tags(raw)))
     })
+}
+
+/// 从 `get_status_info_by_uids` 的单条结果提取主播名与头像。
+///
+/// 限频降级时接口可能返回空串（code=0 但 uname/face 为空）：归一为 None，
+/// 避免空串参与 upsert 覆盖库里的有效值。
+fn parse_author_entry(entry: &Value) -> (Option<String>, Option<String>) {
+    let uname = entry
+        .get("uname")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string);
+    let avatar = media_url(entry, &["face", "avatar"]);
+    (uname, avatar)
 }
 
 fn parse_emoticon_package(value: &Value) -> Result<EmoticonPackage, String> {
@@ -2145,5 +2350,120 @@ mod tests {
             Some("https://i2.hdslb.com/bfs/face/b.jpg".to_string())
         );
         assert_eq!(media_url(&json!({}), &["face", "avatar"]), None);
+    }
+
+    /// 限频退避按连续命中次数指数增长，成功后清零；query 不影响退避键。
+    #[test]
+    fn rate_limit_gate_backs_off_exponentially_and_resets() {
+        let gate = RateLimitGate::new();
+        let key = "/status";
+        assert_eq!(gate.remaining_secs_at(key, 1_000), None);
+        assert_eq!(gate.record_rate_limit_at(key, 1_000), 120);
+        assert_eq!(gate.remaining_secs_at(key, 1_000), Some(120));
+        // 退避窗口内的并发 412 不叠加计数，沿用当前窗口
+        assert_eq!(gate.record_rate_limit_at(key, 1_010), 110);
+        assert_eq!(gate.record_rate_limit_at(key, 1_120), 240);
+        assert_eq!(gate.remaining_secs_at(key, 1_120), Some(240));
+        assert_eq!(gate.record_rate_limit_at(key, 1_360), 480);
+        assert_eq!(gate.record_rate_limit_at(key, 1_840), 900);
+        assert_eq!(gate.record_rate_limit_at(key, 2_740), 900);
+
+        gate.record_success(key);
+        assert_eq!(gate.remaining_secs_at(key, 2_740), None);
+        assert_eq!(gate.record_rate_limit_at(key, 2_740), 120);
+
+        assert_eq!(
+            rate_limit_key(
+                "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?uids[]=1"
+            ),
+            "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids"
+        );
+    }
+
+    /// 收到 HTTP 412 后记录退避；退避窗口内的同一接口请求不再触网。
+    #[tokio::test]
+    async fn get_json_backs_off_http_412_without_touching_network_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_server = hits.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                hits_server.fetch_add(1, Ordering::SeqCst);
+                let mut buffer = [0u8; 2048];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+
+        let client = BiliApiClient::new(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            None,
+            Arc::new(Mutex::new(WbiKeyCache::default())),
+        );
+        let url = format!("http://{addr}/room/v1/Room/get_status_info_by_uids?uids%5B%5D=1");
+
+        let first = client.get_json(&url, None).await.unwrap_err();
+        assert!(first.contains("412"), "unexpected error: {first}");
+        assert!(rate_limit_gate()
+            .remaining_secs(rate_limit_key(&url))
+            .is_some());
+
+        let second = client.get_json(&url, None).await.unwrap_err();
+        assert!(second.contains("退避中"), "unexpected error: {second}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        rate_limit_gate().record_success(rate_limit_key(&url));
+        server.abort();
+    }
+
+    /// HTTP 200 但业务码 -412 同样按限频处理。
+    #[tokio::test]
+    async fn get_json_backs_off_business_code_minus_412() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buffer = [0u8; 2048];
+                let _ = socket.read(&mut buffer).await;
+                let body = r#"{"code":-412,"message":"request was banned","ttl":1}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let client = BiliApiClient::new(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            None,
+            Arc::new(Mutex::new(WbiKeyCache::default())),
+        );
+        let url = format!("http://{addr}/banned/endpoint");
+
+        let error = client.get_json(&url, None).await.unwrap_err();
+        assert!(error.contains("-412"), "unexpected error: {error}");
+        assert!(rate_limit_gate()
+            .remaining_secs(rate_limit_key(&url))
+            .is_some());
+
+        rate_limit_gate().record_success(rate_limit_key(&url));
+        server.abort();
     }
 }
