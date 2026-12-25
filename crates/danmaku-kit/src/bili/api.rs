@@ -327,25 +327,35 @@ impl BiliApiClient {
     }
 
     pub async fn resolve_room_by_uid(&self, uid: u64) -> Result<SearchRoomResult, String> {
-        let response = self
+        let primary = self
             .get_json(
                 "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids",
                 Some(BTreeMap::from([("uids[]".to_string(), uid.to_string())])),
             )
-            .await?;
+            .await
+            .and_then(|response| {
+                ensure_success(&response)?;
+                response
+                    .get("data")
+                    .and_then(|data| data.get(uid.to_string()))
+                    .cloned()
+                    .ok_or_else(|| "未找到该 UID 对应的直播间".to_string())
+            });
 
-        ensure_success(&response)?;
-        let entry = response
-            .get("data")
-            .and_then(|data| data.get(uid.to_string()))
-            .ok_or_else(|| "未找到该 UID 对应的直播间".to_string())?;
+        let entry = match primary {
+            Ok(entry) => entry,
+            Err(error) => {
+                log::debug!("[room] 按 UID 查询直播间主接口失败，改用备用接口: {error}");
+                return self.resolve_room_by_uid_fallback(uid).await;
+            }
+        };
 
         Ok(SearchRoomResult {
             room_id: entry
                 .get("room_id")
                 .and_then(value_as_u64)
                 .unwrap_or_default(),
-            uid: entry.get("uid").and_then(value_as_u64),
+            uid: entry.get("uid").and_then(Value::as_u64),
             uname: entry
                 .get("uname")
                 .and_then(Value::as_str)
@@ -357,16 +367,39 @@ impl BiliApiClient {
                 .unwrap_or_default()
                 .to_string(),
             cover: media_url(
-                entry,
+                &entry,
                 &["cover_from_user", "cover", "user_cover", "keyframe"],
             ),
-            avatar: media_url(entry, &["face", "avatar"]),
+            avatar: media_url(&entry, &["face", "avatar"]),
             is_live: entry
                 .get("live_status")
                 .and_then(Value::as_u64)
                 .unwrap_or(0)
                 == 1,
         })
+    }
+
+    /// `resolve_room_by_uid` 的备用路径：主播信息接口拿 room_id + 昵称/头像，
+    /// 再用 `get_info` 补直播间标题与开播状态。
+    async fn resolve_room_by_uid_fallback(&self, uid: u64) -> Result<SearchRoomResult, String> {
+        let master = self
+            .fetch_master_info(uid)
+            .await
+            .ok_or_else(|| "未找到该 UID 对应的直播间".to_string())?;
+        let room_id = master
+            .room_id
+            .ok_or_else(|| "未找到该 UID 对应的直播间".to_string())?;
+        let mut info = self.get_room_info_ex(room_id, false).await?;
+        if info.room.uid.is_none() {
+            info.room.uid = Some(uid);
+        }
+        if info.room.uname.is_empty() {
+            info.room.uname = master.uname.unwrap_or_default();
+        }
+        if info.room.avatar.is_none() {
+            info.room.avatar = master.avatar;
+        }
+        Ok(SearchRoomResult::from(info))
     }
 
     /// 批量查询多个 UID 的直播状态
@@ -389,16 +422,25 @@ impl BiliApiClient {
         let url =
             format!("https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?{query}");
 
-        let response = self.get_json(&url, None).await?;
-        ensure_success(&response)?;
+        let primary = self.get_json(&url, None).await.and_then(|response| {
+            ensure_success(&response)?;
+            response
+                .get("data")
+                .and_then(Value::as_object)
+                .cloned()
+                .ok_or_else(|| "get_status_info_by_uids 响应缺少 data".to_string())
+        });
 
-        let data = response
-            .get("data")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "get_status_info_by_uids 响应缺少 data".to_string())?;
+        let data = match primary {
+            Ok(data) => data,
+            Err(error) => {
+                log::debug!("[room] 批量开播状态主接口失败，改用备用接口: {error}");
+                return self.fallback_rooms_live_status(uids).await;
+            }
+        };
 
         let mut result = std::collections::HashMap::new();
-        for (uid_str, entry) in data {
+        for (uid_str, entry) in &data {
             if let Ok(uid) = uid_str.parse::<u64>() {
                 let is_live = entry
                     .get("live_status")
@@ -426,6 +468,99 @@ impl BiliApiClient {
             }
         }
 
+        // 主接口偶发只返回部分 uid（限频降级），缺失的交给备用接口补齐
+        let missing: Vec<u64> = uids
+            .iter()
+            .copied()
+            .filter(|uid| !result.contains_key(uid))
+            .collect();
+        if !missing.is_empty() {
+            match self.fallback_rooms_live_status(&missing).await {
+                Ok(fallback) => result.extend(fallback),
+                Err(error) => {
+                    log::warn!("[room] 备用开播状态接口未补齐缺失 uid: {error}");
+                }
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// 开播状态备用路径：优先 `getRoomBaseInfo` 批量查询，仍缺失时逐个
+    /// `getRoomInfoOld?mid=` 兜底（不含开播时间）。
+    async fn fallback_rooms_live_status(
+        &self,
+        uids: &[u64],
+    ) -> Result<std::collections::HashMap<u64, LiveStatusInfo>, String> {
+        let mut result = std::collections::HashMap::new();
+        let mut last_error = None;
+
+        match self.fetch_room_base_infos(uids).await {
+            Ok(entries) => {
+                for (uid, entry) in entries {
+                    result.insert(
+                        uid,
+                        LiveStatusInfo {
+                            is_live: entry.get("live_status").and_then(value_as_u64).unwrap_or(0)
+                                == 1,
+                            title: entry
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            live_start_time: parse_live_start_time(&entry),
+                        },
+                    );
+                }
+            }
+            Err(error) => {
+                log::warn!("[room] getRoomBaseInfo 批量状态接口失败: {error}");
+                last_error = Some(error);
+            }
+        }
+
+        let missing: Vec<u64> = uids
+            .iter()
+            .copied()
+            .filter(|uid| !result.contains_key(uid))
+            .collect();
+        for uid in missing {
+            let response = self
+                .get_json(
+                    "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld",
+                    Some(BTreeMap::from([("mid".to_string(), uid.to_string())])),
+                )
+                .await;
+            match response {
+                Ok(response) if ensure_success(&response).is_ok() => {
+                    if let Some(data) = response.get("data").filter(|data| !data.is_null()) {
+                        let live_status = data
+                            .get("liveStatus")
+                            .or_else(|| data.get("live_status"))
+                            .and_then(value_as_u64)
+                            .unwrap_or(0);
+                        result.insert(
+                            uid,
+                            LiveStatusInfo {
+                                is_live: live_status == 1,
+                                title: data
+                                    .get("title")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                live_start_time: None,
+                            },
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => last_error = Some(error),
+            }
+        }
+
+        if result.is_empty() {
+            return Err(last_error.unwrap_or_else(|| "备用开播状态接口均未返回结果".to_string()));
+        }
         Ok(result)
     }
 
@@ -1385,37 +1520,200 @@ impl BiliApiClient {
         })
     }
 
-    /// 通过 uid 获取主播名和头像
+    /// 通过 uid 获取主播名和头像。
+    ///
+    /// 主接口 `get_status_info_by_uids` 在某些网络/风控状态下会持续 412，
+    /// 因此依次回退到主播信息接口与 web 名片接口，避免拿不到头像和昵称。
     async fn fetch_user_info(&self, uid: u64) -> (Option<String>, Option<String>) {
-        let response = match self
+        let mut uname = None;
+        let mut avatar = None;
+
+        match self
             .get_json(
                 "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids",
                 Some(BTreeMap::from([("uids[]".to_string(), uid.to_string())])),
             )
             .await
         {
-            Ok(response) => response,
-            Err(error) => {
-                log::warn!("[room] 补全主播信息失败 uid={uid}: {error}");
-                return (None, None);
+            Ok(response) => {
+                if let Some(entry) = response
+                    .get("data")
+                    .and_then(|data| data.get(uid.to_string()))
+                {
+                    let (name, face) = parse_author_entry(entry);
+                    uname = name;
+                    avatar = face;
+                }
             }
-        };
+            Err(error) => {
+                log::debug!("[room] 补全主播信息主接口失败 uid={uid}，尝试备用接口: {error}");
+            }
+        }
 
-        let Some(entry) = response
-            .get("data")
-            .and_then(|data| data.get(uid.to_string()))
-        else {
-            log::warn!("[room] 补全主播信息失败 uid={uid}: 接口未返回该用户（可能被限频降级）");
-            return (None, None);
-        };
+        if uname.is_none() || avatar.is_none() {
+            if let Some(master) = self.fetch_master_info(uid).await {
+                if uname.is_none() {
+                    uname = master.uname;
+                }
+                if avatar.is_none() {
+                    avatar = master.avatar;
+                }
+            }
+        }
 
-        parse_author_entry(entry)
+        if uname.is_none() || avatar.is_none() {
+            if let Some((name, face)) = self.fetch_web_card(uid).await {
+                if uname.is_none() {
+                    uname = name;
+                }
+                if avatar.is_none() {
+                    avatar = face;
+                }
+            }
+        }
+
+        if uname.is_none() && avatar.is_none() {
+            log::warn!("[room] 补全主播信息失败 uid={uid}: 主接口与备用接口均未返回有效信息");
+        }
+
+        (uname, avatar)
+    }
+
+    /// 主播信息接口（直播域）：返回昵称、头像与直播间号。
+    async fn fetch_master_info(&self, uid: u64) -> Option<MasterInfo> {
+        let response = self
+            .get_json(
+                "https://api.live.bilibili.com/live_user/v1/Master/info",
+                Some(BTreeMap::from([("uid".to_string(), uid.to_string())])),
+            )
+            .await
+            .ok()?;
+        if ensure_success(&response).is_err() {
+            return None;
+        }
+        let data = response.get("data")?;
+        let info = data.get("info")?;
+        let uname = info
+            .get("uname")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string);
+        let avatar = media_url(info, &["face", "avatar"]);
+        let room_id = data.get("room_id").and_then(value_as_u64);
+        if uname.is_none() && avatar.is_none() && room_id.is_none() {
+            return None;
+        }
+        Some(MasterInfo {
+            uname,
+            avatar,
+            room_id,
+        })
+    }
+
+    /// web 主站用户名片接口：返回昵称与头像（无需登录）。
+    async fn fetch_web_card(&self, uid: u64) -> Option<(Option<String>, Option<String>)> {
+        let response = self
+            .get_json(
+                "https://api.bilibili.com/x/web-interface/card",
+                Some(BTreeMap::from([("mid".to_string(), uid.to_string())])),
+            )
+            .await
+            .ok()?;
+        if ensure_success(&response).is_err() {
+            return None;
+        }
+        let card = response.pointer("/data/card")?;
+        let uname = card
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string);
+        let avatar = media_url(card, &["face", "avatar"]);
+        (uname.is_some() || avatar.is_some()).then_some((uname, avatar))
+    }
+
+    /// `xlive/web-room/v1/index/getRoomBaseInfo`：按 uid 批量查直播间基础信息。
+    /// 支持重复 `uids=` 参数，一次可拉多个主播（含 live_status、标题、开播时间、昵称）。
+    async fn fetch_room_base_infos(
+        &self,
+        uids: &[u64],
+    ) -> Result<std::collections::HashMap<u64, Value>, String> {
+        if uids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let query = uids
+            .iter()
+            .map(|uid| format!("uids={uid}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let url = format!(
+            "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo?{query}&req_biz=video"
+        );
+        let response = self.get_json(&url, None).await?;
+        ensure_success(&response)?;
+        let entries = response
+            .pointer("/data/by_uids")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "getRoomBaseInfo 响应缺少 data.by_uids".to_string())?;
+        Ok(entries
+            .iter()
+            .filter_map(|(key, entry)| key.parse::<u64>().ok().map(|uid| (uid, entry.clone())))
+            .collect())
+    }
+
+    /// 批量用户名片（需登录 Cookie）：`polymer/pc-electron/v1/user/cards`。
+    /// 单次最多 50 个 uid，超限拆批。
+    async fn fetch_user_cards(
+        &self,
+        uids: &[u64],
+    ) -> Result<std::collections::HashMap<u64, (Option<String>, Option<String>)>, String> {
+        if uids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        if !self.effective_credential().has_sessdata() {
+            return Err("未登录，跳过批量用户名片接口".to_string());
+        }
+
+        let mut result = std::collections::HashMap::new();
+        for chunk in uids.chunks(50) {
+            let joined = chunk
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let response = self
+                .get_json(
+                    "https://api.bilibili.com/x/polymer/pc-electron/v1/user/cards",
+                    Some(BTreeMap::from([("uids".to_string(), joined)])),
+                )
+                .await?;
+            ensure_success(&response)?;
+            let Some(data) = response.get("data").and_then(Value::as_object) else {
+                continue;
+            };
+            for (mid, entry) in data {
+                let Ok(uid) = mid.parse::<u64>() else {
+                    continue;
+                };
+                let uname = entry
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(ToString::to_string);
+                let avatar = media_url(entry, &["face", "avatar"]);
+                if uname.is_some() || avatar.is_some() {
+                    result.insert(uid, (uname, avatar));
+                }
+            }
+        }
+        Ok(result)
     }
 
     /// 批量补取多个 uid 的主播名与头像：合并为一次 `get_status_info_by_uids` 请求。
     ///
     /// 关注列表等场景可能同时缺多个头像；逐个 uid 请求会迅速撞上该接口的限频
-    /// （HTTP 412），反而让后续请求全部失败。
+    /// （HTTP 412），反而让后续请求全部失败。主接口不可用时回退到
+    /// `getRoomBaseInfo`（昵称）+ 批量用户名片 / `Master/info`（头像）。
     async fn fetch_users_info(
         &self,
         uids: &[u64],
@@ -1433,27 +1731,99 @@ impl BiliApiClient {
         let url =
             format!("https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?{query}");
 
-        let response = match self.get_json(&url, None).await {
-            Ok(response) => response,
+        match self.get_json(&url, None).await {
+            Ok(response) => {
+                let data = response.get("data").and_then(Value::as_object);
+                for uid in uids {
+                    let Some(entry) = data.and_then(|data| data.get(&uid.to_string())) else {
+                        continue;
+                    };
+                    let (uname, avatar) = parse_author_entry(entry);
+                    if uname.is_some() || avatar.is_some() {
+                        result.insert(*uid, (uname, avatar));
+                    }
+                }
+            }
             Err(error) => {
-                log::warn!(
-                    "[room] 批量补全主播信息失败（{} 个 uid）: {error}",
+                log::debug!(
+                    "[room] 批量补全主播信息主接口失败（{} 个 uid），尝试备用接口: {error}",
                     uids.len()
                 );
-                return result;
-            }
-        };
-
-        let data = response.get("data").and_then(Value::as_object);
-        for uid in uids {
-            let Some(entry) = data.and_then(|data| data.get(&uid.to_string())) else {
-                continue;
-            };
-            let (uname, avatar) = parse_author_entry(entry);
-            if uname.is_some() || avatar.is_some() {
-                result.insert(*uid, (uname, avatar));
             }
         }
+
+        let incomplete = |uid: u64,
+                          result: &std::collections::HashMap<
+            u64,
+            (Option<String>, Option<String>),
+        >| { !matches!(result.get(&uid), Some((Some(_), Some(_)))) };
+
+        // 备用 1：getRoomBaseInfo 批量补昵称
+        let missing: Vec<u64> = uids
+            .iter()
+            .copied()
+            .filter(|uid| incomplete(*uid, &result))
+            .collect();
+        if !missing.is_empty() {
+            if let Ok(entries) = self.fetch_room_base_infos(&missing).await {
+                for uid in &missing {
+                    let Some(entry) = entries.get(uid) else {
+                        continue;
+                    };
+                    let Some(uname) = entry
+                        .get("uname")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        .map(ToString::to_string)
+                    else {
+                        continue;
+                    };
+                    let slot = result.entry(*uid).or_insert((None, None));
+                    if slot.0.is_none() {
+                        slot.0 = Some(uname);
+                    }
+                }
+            }
+        }
+
+        // 备用 2：批量用户名片补头像（登录账号可用）
+        let need_avatar: Vec<u64> = uids
+            .iter()
+            .copied()
+            .filter(|uid| !matches!(result.get(uid), Some((_, Some(_)))))
+            .collect();
+        if !need_avatar.is_empty() {
+            if let Ok(cards) = self.fetch_user_cards(&need_avatar).await {
+                for (uid, (uname, avatar)) in cards {
+                    let slot = result.entry(uid).or_insert((None, None));
+                    if slot.0.is_none() {
+                        slot.0 = uname;
+                    }
+                    if slot.1.is_none() {
+                        slot.1 = avatar;
+                    }
+                }
+            }
+        }
+
+        // 备用 3：仍缺信息的逐个用 Master/info 兜底（命中限频后由闸门短路）
+        let still_incomplete: Vec<u64> = uids
+            .iter()
+            .copied()
+            .filter(|uid| incomplete(*uid, &result))
+            .collect();
+        for uid in still_incomplete {
+            if let Some(master) = self.fetch_master_info(uid).await {
+                let slot = result.entry(uid).or_insert((None, None));
+                if slot.0.is_none() {
+                    slot.0 = master.uname;
+                }
+                if slot.1.is_none() {
+                    slot.1 = master.avatar;
+                }
+            }
+        }
+
         result
     }
 
@@ -2224,6 +2594,33 @@ fn parse_author_entry(entry: &Value) -> (Option<String>, Option<String>) {
     (uname, avatar)
 }
 
+/// `live_user/v1/Master/info` 的解析结果。
+struct MasterInfo {
+    uname: Option<String>,
+    avatar: Option<String>,
+    room_id: Option<u64>,
+}
+
+/// 解析开播时间：兼容秒级时间戳与 B 站返回的北京时间字符串（`YYYY-MM-DD HH:MM:SS`）。
+fn parse_live_start_time(entry: &Value) -> Option<i64> {
+    use chrono::TimeZone;
+
+    let value = entry.get("live_time")?;
+    if let Some(timestamp) = value.as_i64() {
+        return (timestamp > 0).then_some(timestamp);
+    }
+    let text = value.as_str()?.trim();
+    if text.is_empty() || text.starts_with("0000") {
+        return None;
+    }
+    let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").ok()?;
+    let offset = chrono::FixedOffset::east_opt(8 * 3600)?;
+    offset
+        .from_local_datetime(&naive)
+        .single()
+        .map(|time| time.timestamp())
+}
+
 fn parse_emoticon_package(value: &Value) -> Result<EmoticonPackage, String> {
     Ok(EmoticonPackage {
         pkg_id: value
@@ -2465,5 +2862,24 @@ mod tests {
 
         rate_limit_gate().record_success(rate_limit_key(&url));
         server.abort();
+    }
+
+    /// 开播时间兼容秒级时间戳与北京时间字符串；未开播的占位值归一为 None。
+    #[test]
+    fn parses_live_start_time_from_timestamp_and_beijing_string() {
+        assert_eq!(
+            parse_live_start_time(&json!({ "live_time": 1798171399 })),
+            Some(1798171399)
+        );
+        assert_eq!(
+            parse_live_start_time(&json!({ "live_time": "2026-12-25 19:27:17" })),
+            Some(1798198037)
+        );
+        assert_eq!(parse_live_start_time(&json!({ "live_time": 0 })), None);
+        assert_eq!(
+            parse_live_start_time(&json!({ "live_time": "0000-00-00 00:00:00" })),
+            None
+        );
+        assert_eq!(parse_live_start_time(&json!({})), None);
     }
 }
