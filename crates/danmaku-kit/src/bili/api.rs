@@ -161,54 +161,27 @@ impl BiliApiClient {
             .unwrap_or(&self.anonymous_credential)
     }
 
+    /// 获取账号信息与 WBI 密钥。
+    ///
+    /// 匿名（未登录）访问时 B 站返回 `code: -101`（账号未登录），但响应里的
+    /// `data.wbi_img` 依然是有效密钥。`is_login = false` 是正常结果，不能把
+    /// `-101` 当作接口失败——否则匿名获取 WBI 密钥、进而拉取弹幕服务器信息
+    /// （`getDanmuInfo`）会全部失败，弹幕 WebSocket 无限重连。
     pub async fn nav(&self) -> Result<NavInfo, String> {
         let response = self
             .get_json("https://api.bilibili.com/x/web-interface/nav", None)
             .await?;
 
-        ensure_success(&response)?;
-        let data = response
-            .get("data")
-            .ok_or_else(|| "nav 接口缺少 data 字段".to_string())?;
-
-        let wbi_img = data
-            .get("wbi_img")
-            .ok_or_else(|| "nav 接口缺少 wbi_img 字段".to_string())?;
-
-        let img_url = get_str(wbi_img, "img_url")?;
-        let sub_url = get_str(wbi_img, "sub_url")?;
-        let keys = WbiKeys {
-            img_key: extract_wbi_key_from_url(img_url)
-                .ok_or_else(|| "无法解析 img_key".to_string())?,
-            sub_key: extract_wbi_key_from_url(sub_url)
-                .ok_or_else(|| "无法解析 sub_key".to_string())?,
-        };
-
+        let code = response.get("code").and_then(Value::as_i64).unwrap_or(-1);
+        if code != 0 && code != -101 {
+            ensure_success(&response)?;
+        }
+        let nav = parse_nav_response(&response)?;
         {
             let mut cache = self.wbi_cache.lock().await;
-            cache.store(keys.clone());
+            cache.store(nav.wbi_keys.clone());
         }
-
-        Ok(NavInfo {
-            is_login: data
-                .get("isLogin")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            mid: data.get("mid").and_then(value_as_u64).or_else(|| {
-                data.get("mid")
-                    .and_then(Value::as_str)
-                    .and_then(|v| v.parse().ok())
-            }),
-            uname: data
-                .get("uname")
-                .and_then(Value::as_str)
-                .map(ToString::to_string),
-            face: data
-                .get("face")
-                .and_then(Value::as_str)
-                .map(ToString::to_string),
-            wbi_keys: keys,
-        })
+        Ok(nav)
     }
 
     pub async fn get_or_fetch_wbi_keys(&self) -> Result<WbiKeys, String> {
@@ -2550,6 +2523,48 @@ fn value_as_u64(value: &Value) -> Option<u64> {
         .or_else(|| value.as_i64().and_then(|number| u64::try_from(number).ok()))
 }
 
+/// 解析 `x/web-interface/nav` 响应（调用方已判断业务码）。
+///
+/// 匿名访问时响应外层 `code = -101`，但 `data.isLogin = false` 且
+/// `data.wbi_img` 有效；这里只读取 data，不要求已登录。
+fn parse_nav_response(response: &Value) -> Result<NavInfo, String> {
+    let data = response
+        .get("data")
+        .ok_or_else(|| "nav 接口缺少 data 字段".to_string())?;
+
+    let wbi_img = data
+        .get("wbi_img")
+        .ok_or_else(|| "nav 接口缺少 wbi_img 字段".to_string())?;
+
+    let img_url = get_str(wbi_img, "img_url")?;
+    let sub_url = get_str(wbi_img, "sub_url")?;
+    let keys = WbiKeys {
+        img_key: extract_wbi_key_from_url(img_url).ok_or_else(|| "无法解析 img_key".to_string())?,
+        sub_key: extract_wbi_key_from_url(sub_url).ok_or_else(|| "无法解析 sub_key".to_string())?,
+    };
+
+    Ok(NavInfo {
+        is_login: data
+            .get("isLogin")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        mid: data.get("mid").and_then(value_as_u64).or_else(|| {
+            data.get("mid")
+                .and_then(Value::as_str)
+                .and_then(|v| v.parse().ok())
+        }),
+        uname: data
+            .get("uname")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
+        face: data
+            .get("face")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
+        wbi_keys: keys,
+    })
+}
+
 fn strip_em_tags(input: &str) -> String {
     Regex::new(r"</?em[^>]*>")
         .map(|regex| regex.replace_all(input, "").to_string())
@@ -2881,5 +2896,28 @@ mod tests {
             None
         );
         assert_eq!(parse_live_start_time(&json!({})), None);
+    }
+
+    /// 匿名访问 nav 返回 code=-101（账号未登录），但 data 里仍有有效 wbi_img；
+    /// 必须能解析出 WBI 密钥，否则匿名场景拿不到密钥、getDanmuInfo 全部失败。
+    #[test]
+    fn parses_nav_response_when_anonymous_returns_minus_101() {
+        let response = json!({
+            "code": -101,
+            "message": "账号未登录",
+            "ttl": 1,
+            "data": {
+                "isLogin": false,
+                "wbi_img": {
+                    "img_url": "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+                    "sub_url": "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"
+                }
+            }
+        });
+        let nav = parse_nav_response(&response).unwrap();
+        assert!(!nav.is_login);
+        assert_eq!(nav.wbi_keys.img_key, "7cd084941338484aae1ad9425b84077c");
+        assert_eq!(nav.wbi_keys.sub_key, "4932caff0ff746eab6f01bf08b70ac45");
+        assert_eq!(nav.wbi_keys.mixin_key().len(), 32);
     }
 }
